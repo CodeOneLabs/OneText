@@ -1,0 +1,148 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace HappyText
+{
+    /// <summary>
+    /// Applies effect spans to a label's tiles, as an
+    /// <see cref="ITextQuadModifier"/>.
+    ///
+    /// It writes quad positions and colours in place and never re-runs shaping
+    /// or layout — that is the M8 hook's contract, and it is what makes
+    /// animated text cost vertex-write time instead of rebuild time. Nothing
+    /// here allocates per frame: the effect list is built when the text is
+    /// parsed and evaluated in place afterwards.
+    ///
+    /// Effects are addressed by grapheme cluster, so a shaking Arabic word
+    /// shakes as joined letters and a wave through Hangul moves syllables. That
+    /// is the part no animator built on top of a text engine can do, because
+    /// from outside there is no way to know which character became which glyph.
+    /// </summary>
+    public sealed class TextAnimator : ITextQuadModifier
+    {
+        private readonly List<TextEffectSpan> _spans = new List<TextEffectSpan>();
+
+        /// <summary>Seconds each cluster was revealed at; -1 for not yet.</summary>
+        private float[] _revealedAt = System.Array.Empty<float>();
+
+        /// <summary>The effect spans in force. Rebuilt when the text changes.</summary>
+        public IReadOnlyList<TextEffectSpan> Spans => _spans;
+
+        /// <summary>True if there is anything to animate.</summary>
+        public bool IsEmpty => _spans.Count == 0;
+
+        public void Clear()
+        {
+            _spans.Clear();
+            for (int i = 0; i < _revealedAt.Length; i++) _revealedAt[i] = -1f;
+        }
+
+        public void Add(in TextEffectSpan span) => _spans.Add(span);
+
+        /// <summary>
+        /// Records that clusters up to <paramref name="revealed"/> are visible
+        /// as of <paramref name="time"/>.
+        ///
+        /// Appearance effects key off when a cluster's own turn came, not off
+        /// when the label started, so the moment has to be remembered per
+        /// cluster. Called by the frontend as the reveal advances.
+        /// </summary>
+        public void NoteReveal(int revealed, int clusterCount, float time)
+        {
+            if (_revealedAt.Length < clusterCount)
+            {
+                var grown = new float[Mathf.Max(clusterCount, _revealedAt.Length * 2 + 8)];
+                for (int i = 0; i < grown.Length; i++)
+                    grown[i] = i < _revealedAt.Length ? _revealedAt[i] : -1f;
+                _revealedAt = grown;
+            }
+
+            // Everything up to the reveal point that has no time yet gets this
+            // one. A label that starts fully revealed therefore has every
+            // cluster revealed at time zero, which is what makes an appearance
+            // effect play once on a label nobody is typing.
+            int limit = revealed < 0 ? clusterCount : Mathf.Min(revealed, clusterCount);
+            for (int i = 0; i < limit; i++)
+                if (_revealedAt[i] < 0f) _revealedAt[i] = time;
+
+            // Clusters past the reveal point are un-revealed again: rewinding a
+            // typewriter has to rewind its fades too.
+            for (int i = limit; i < clusterCount && i < _revealedAt.Length; i++)
+                _revealedAt[i] = -1f;
+        }
+
+        public bool Modify(ref TextQuad quad, in TextQuadContext context)
+        {
+            if (_spans.Count == 0) return true;
+
+            int cluster = quad.FirstGrapheme;
+            float revealedAt = cluster >= 0 && cluster < _revealedAt.Length ? _revealedAt[cluster] : 0f;
+            var input = new TextEffectInput(
+                context.Time,
+                cluster,
+                context.GraphemeCount,
+                revealedAt >= 0f ? 1f : 0f,
+                revealedAt >= 0f ? Mathf.Max(0f, context.Time - revealedAt) : 0f,
+                quad.Center);
+
+            var combined = TextEffectOutput.Identity;
+            bool any = false;
+            for (int i = 0; i < _spans.Count; i++)
+            {
+                var span = _spans[i];
+                if (span.Effect == null || !span.Covers(cluster)) continue;
+                combined = combined.Combine(span.Effect.Evaluate(input));
+                any = true;
+            }
+            if (!any) return true;
+
+            Apply(ref quad, combined);
+            return quad.Color.a != 0;
+        }
+
+        /// <summary>
+        /// Writes a transform and tint onto a tile.
+        ///
+        /// Rotation and scale are about the tile's centre, which is the only
+        /// pivot that does not make a rotating letter drift off its line.
+        /// </summary>
+        public static void Apply(ref TextQuad quad, in TextEffectOutput output)
+        {
+            var centre = quad.Center;
+
+            if (output.Scale != Vector2.one)
+            {
+                quad.Size = new Vector2(quad.Size.x * output.Scale.x, quad.Size.y * output.Scale.y);
+                quad.Position = centre - quad.Size * 0.5f;
+            }
+
+            quad.Position += output.Translate;
+
+            if (output.RotationDegrees != 0f)
+            {
+                // The quad emitter is axis-aligned, so a rotation is carried as
+                // a displacement of the tile about its own centre rather than a
+                // true rotation of its corners. It reads correctly for the
+                // small angles text effects use and costs nothing; a real
+                // per-corner rotation needs the emitter to take four points,
+                // which is the next thing this hook should grow.
+                float radians = output.RotationDegrees * Mathf.Deg2Rad;
+                var offset = quad.Center - centre;
+                var rotated = new Vector2(
+                    offset.x * Mathf.Cos(radians) - offset.y * Mathf.Sin(radians),
+                    offset.x * Mathf.Sin(radians) + offset.y * Mathf.Cos(radians));
+                quad.Position += rotated - offset;
+            }
+
+            if (output.Tint != Color.white)
+            {
+                var tint = output.Tint;
+                quad.Color = new Color32(
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(quad.Color.r * tint.r), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(quad.Color.g * tint.g), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(quad.Color.b * tint.b), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(quad.Color.a * tint.a), 0, 255));
+            }
+        }
+    }
+}

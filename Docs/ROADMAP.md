@@ -368,7 +368,31 @@ triggering re-layout, plus per-cluster reveal events. That mapping and that
 hook are exactly what animation layers on TMP always had to reconstruct from
 the outside, and could not once ligatures entered the picture.
 
-## M9 — Tag-driven text animation
+## M9 — Tag-driven text animation — **done**
+
+Effect tags ride the same markup pipeline as style tags, and they are kept out
+of `TextStyle` deliberately: an effect changes no glyph and no advance, so
+letting it split a run would re-shape the text for something only the vertex
+pass reads.
+
+Nine effects in the box — wave, shake, wobble, bounce, rainbow, pulse, and the
+three appearance ones (fade, rise, swell) that key off reveal progress rather
+than wall time. Every name is ours; the clean-room rule covers animation
+vocabulary too. `BuiltInEffects.Register` adds a tenth from user code in one
+call, and markup finds it — a name nothing recognises stays literal, like every
+other unknown tag.
+
+Effects are pure functions of (time, cluster, reveal). Not a stylistic
+preference: a paused game must not twitch, two labels showing the same text
+must animate identically, and rewinding the clock must rewind the animation —
+none of which survives an effect that reaches for `Random` or accumulates
+state.
+
+`<wave><rainbow>` means both. Translations and rotations add, scales and tints
+multiply, so composing effects is defined rather than last-one-wins.
+
+The original plan follows.
+
 
 The all-in-one bet, made explicit: juicy text ships in the box. In the TMP
 world a dialogue box that types, shakes and fades is the engine plus a paid

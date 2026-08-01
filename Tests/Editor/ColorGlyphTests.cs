@@ -468,6 +468,115 @@ namespace HappyText.Tests
             }
         }
 
+        [Test]
+        public void RepeatedSprites_AreEachDrawn()
+        {
+            // Two <sprite=0> placeholders compare equal as styles, and the
+            // itemizer merges equal styles — so a row of identical icons became
+            // one icon on a short line. A sprite must never merge with its
+            // neighbour, identical or not.
+            var created = new List<Object>();
+            try
+            {
+                var sheet = NewSheet(32, 32, Color.red, created);
+                using var font = LoadFont(LatinFontPath);
+                using var fonts = FontStack.Single(font);
+                using var engine = new TextLayoutEngine();
+
+                float Measure(string source, out int glyphs)
+                {
+                    var markup = new RichTextResult();
+                    RichTextParser.Parse(source, markup);
+                    var settings = TextLayoutSettings.Default(fonts, 32f);
+                    settings.Wrap = TextWrap.NoWrap;
+                    settings.Spans = markup.Spans;
+                    settings.ResolveSpriteAspect = sheet.AspectOf;
+                    var result = new TextLayoutResult();
+                    engine.Layout(markup.Text, settings, result);
+                    glyphs = result.Glyphs.Count;
+                    return result.Width;
+                }
+
+                float one = Measure("<sprite=0>", out int oneGlyph);
+                float three = Measure("<sprite=0><sprite=0><sprite=0>", out int threeGlyphs);
+
+                Assert.AreEqual(1, oneGlyph);
+                Assert.AreEqual(3, threeGlyphs, "repeated sprites collapsed into one");
+                Assert.AreEqual(one * 3f, three, 0.5f, "three icons must take three icons' room");
+            }
+            finally
+            {
+                foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
+        public void Sprite_MakesItsLineTallEnoughToHoldIt()
+        {
+            // A sprite rises a full em from the baseline, which is taller than
+            // most fonts' ascenders. Taking the line height from whatever font
+            // the placeholder resolved to lets the icon poke into the line
+            // above.
+            var created = new List<Object>();
+            try
+            {
+                var sheet = NewSheet(32, 32, Color.red, created);
+                using var font = LoadFont(LatinFontPath);
+                using var fonts = FontStack.Single(font);
+                using var engine = new TextLayoutEngine();
+
+                TextLayoutResult Layout(string source)
+                {
+                    var markup = new RichTextResult();
+                    RichTextParser.Parse(source, markup);
+                    var settings = TextLayoutSettings.Default(fonts, 32f);
+                    settings.Wrap = TextWrap.NoWrap;
+                    settings.Spans = markup.Spans;
+                    settings.ResolveSpriteAspect = sheet.AspectOf;
+                    var result = new TextLayoutResult();
+                    engine.Layout(markup.Text, settings, result);
+                    return result;
+                }
+
+                var text = Layout("x");
+                var withSprite = Layout("x<sprite=0>");
+
+                Assert.GreaterOrEqual(withSprite.Lines[0].Ascent, 32f - 0.01f,
+                    "the line does not reach the top of the sprite it contains");
+                Assert.GreaterOrEqual(withSprite.Height, text.Height,
+                    "a line with a sprite cannot be shorter than one without");
+            }
+            finally
+            {
+                foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
+        public void Sprite_CanBeAddressedByName()
+        {
+            var created = new List<Object>();
+            try
+            {
+                var sheet = NewSheet(32, 32, Color.red, created);
+                var result = new RichTextResult();
+                RichTextParser.Parse("a<sprite=icon>b", result, null, null, sheet.IndexOf);
+
+                Assert.AreEqual(3, result.Text.Length);
+                Assert.IsTrue(result.StyleAt(1).IsSprite, "a named sprite did not resolve");
+                Assert.AreEqual(0, result.StyleAt(1).Sprite);
+
+                // A name nothing knows stays literal, like every other tag.
+                var unknown = new RichTextResult();
+                RichTextParser.Parse("<sprite=nosuch>", unknown, null, null, sheet.IndexOf);
+                Assert.AreEqual("<sprite=nosuch>", unknown.Text);
+            }
+            finally
+            {
+                foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
         // ------------------------------------------------- variation selectors
 
         [Test]
@@ -515,6 +624,15 @@ namespace HappyText.Tests
             engine.Layout("A\uFE0F", settings, emoji);
             Assert.AreSame(color, emoji.Runs[0].Font,
                 "U+FE0F did not steer the character to the colour font");
+
+            // And the selector itself must not be drawn. It is a
+            // default-ignorable character: HarfBuzz should hide it, and if it
+            // does not, the reader sees a box next to every emoji.
+            Assert.AreEqual(1, emoji.Runs.Count, "the selector started a run of its own");
+            var plainInColor = new TextLayoutResult();
+            engine.Layout("A", TextLayoutSettings.Default(FontStack.Single(color), 32f), plainInColor);
+            Assert.AreEqual(plainInColor.Width, emoji.Width, 0.01f,
+                "the variation selector took width of its own — it must be invisible");
         }
 
         [Test]

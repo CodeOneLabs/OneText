@@ -339,6 +339,9 @@ namespace HappyText.UGUI
 
         private float SpriteAspect(int index) => _sprites != null ? _sprites.AspectOf(index) : 1f;
 
+        private int NamedSpriteIndex(string spriteName) =>
+            _sprites != null ? _sprites.IndexOf(spriteName) : -1;
+
         /// <summary>The label's own size, with its base style applied.</summary>
         private float EffectiveFontSize =>
             _style != null && _style.Sets(HappyTextStyle.Fields.Size) ? _style.FontSize : _fontSize;
@@ -378,6 +381,7 @@ namespace HappyText.UGUI
         {
             _parsedFrom = null;
             _layoutGeneration++;
+            _animatorBuilt = false;
             SetVerticesDirty();
             SetLayoutDirty();
         }
@@ -390,7 +394,7 @@ namespace HappyText.UGUI
 
             if (_richText && RichTextParser.MightHaveMarkup(_text))
             {
-                RichTextParser.Parse(_text, _markup, NamedStyleIndex, NamedFontIndex);
+                RichTextParser.Parse(_text, _markup, NamedStyleIndex, NamedFontIndex, NamedSpriteIndex);
                 _displayText = _markup.Text;
                 _links.Clear();
                 _links.AddRange(_markup.Links);
@@ -401,6 +405,55 @@ namespace HappyText.UGUI
                 _links.Clear();
                 _displayText = _text ?? string.Empty;
             }
+        }
+
+        /// <summary>
+        /// The effects markup asked for, rebuilt when the text is re-parsed.
+        ///
+        /// Effect spans are addressed by grapheme cluster, which is why this
+        /// waits for a layout: markup gives text indices and only the engine
+        /// knows where the cluster boundaries fell.
+        /// </summary>
+        private void EnsureAnimator()
+        {
+            if (_animatorBuilt) return;
+            EnsureDisplayText();
+            if (!_markup.HasMarkup || _markup.Effects.Count == 0)
+            {
+                _animatorBuilt = true;
+                _animator.Clear();
+                return;
+            }
+
+            // Cluster indices come from the layout, so there has to be one.
+            if (!EnsureNativeState()) return;
+            EnsureLayout();
+            _animatorBuilt = true;
+            _animator.Clear();
+
+            foreach (var (name, parameters, start, end) in _markup.Effects)
+            {
+                var effect = BuiltInEffects.Create(name, parameters);
+                if (effect == null) continue;
+                _animator.Add(new TextEffectSpan(effect, parameters,
+                    _layout.GraphemeAt(start),
+                    _layout.GraphemeAt(Mathf.Max(start, end - 1))));
+            }
+        }
+
+        /// <summary>True if this label has any animation to run.</summary>
+        public bool IsAnimating => _animate && !_animator.IsEmpty;
+
+        private void Update()
+        {
+            if (!Application.isPlaying) return;
+            EnsureAnimator();
+            if (!IsAnimating && _maxVisibleGraphemes < 0) return;
+
+            // Animation advances on the label's own clock so a paused game
+            // pauses its text; anything wanting another clock turns Animate off
+            // and drives AnimationTime itself.
+            if (_animate) AnimationTime = _animationTime + Time.deltaTime;
         }
 
         /// <summary>Style spans over <see cref="DisplayText"/>, or null for plain text.</summary>
@@ -717,6 +770,20 @@ namespace HappyText.UGUI
         public IReadOnlyList<TextQuad> Quads => _quads;
 
         /// <summary>
+        /// The tiles as they were actually drawn — after reveal and after every
+        /// effect and modifier had its say. <see cref="Quads"/> is the geometry
+        /// layout produced; this is what reached the mesh.
+        ///
+        /// Two lists rather than one because the first is a cache that survives
+        /// between frames and the second changes every frame. Overwriting the
+        /// cache with animated positions would make the next frame animate the
+        /// previous frame's output.
+        /// </summary>
+        public IReadOnlyList<TextQuad> DrawnQuads => _drawn;
+
+        private readonly List<TextQuad> _drawn = new List<TextQuad>();
+
+        /// <summary>
         /// Emits one run of a colour font — emoji, mostly.
         ///
         /// The shaping half of emoji was already done: a ZWJ family is one
@@ -776,7 +843,10 @@ namespace HappyText.UGUI
             if (_sprites == null) return;
 
             int ppem = GlyphAtlas.QuantizePixelsPerEm(runSize);
-            long key = SpriteKey(_sprites, run.Style.Sprite, ppem);
+            var sprite = _sprites[run.Style.Sprite];
+            if (sprite == null) return;
+
+            long key = SpriteKey(sprite, ppem);
             var colorAtlas = SharedGlyphAtlas.ColorAtlas;
 
             ColorGlyphAtlas.ColorLocation location;
@@ -809,12 +879,18 @@ namespace HappyText.UGUI
             });
         }
 
-        private static long SpriteKey(HappyTextSpriteSheet sheet, int index, int ppem) =>
-            // The top bit keeps sprite keys out of the colour-glyph key space,
-            // which is built from font ids and glyph ids.
+        /// <summary>
+        /// Cache key for a sprite tile: the sprite's own identity, not its slot
+        /// in a sheet. Keying by (sheet, index) survives a sprite being
+        /// replaced or the list being reordered, and then the atlas keeps
+        /// serving the old picture until something evicts it.
+        /// </summary>
+        private static long SpriteKey(Sprite sprite, int ppem) =>
+            // The instance id is masked rather than cast: a runtime-created
+            // object's id is negative, and sign extension would flood the high
+            // bits and destroy the discriminator below.
             unchecked((long)0x4000000000000000L
-                | ((long)sheet.GetInstanceID() << 24)
-                | ((long)(index & 0xFFF) << 12)
+                | ((long)(uint)sprite.GetInstanceID() << 12)
                 | (uint)ppem);
 
         private bool TryEmitColorGlyph(FontData font, in ShapedGlyph glyph, int ppem,
@@ -911,8 +987,11 @@ namespace HappyText.UGUI
         private void EmitQuads(VertexHelper vh)
         {
             long emitStartedAt = AtlasDiagnostics.Now;
+            EnsureAnimator();
+            _animator.NoteReveal(_maxVisibleGraphemes, _layout.GraphemeCount, _animationTime);
             var context = new TextQuadContext(_layout, _layout.GraphemeCount, _animationTime);
 
+            _drawn.Clear();
             for (int i = 0; i < _quads.Count; i++)
             {
                 var quad = _quads[i];
@@ -925,9 +1004,13 @@ namespace HappyText.UGUI
                 // can be shown.
                 if (_maxVisibleGraphemes >= 0 && quad.LastGrapheme >= _maxVisibleGraphemes) continue;
 
+                // The animator runs first and the user's modifier last, so a
+                // custom modifier sees what the tags did and can override it.
+                if (!_animator.IsEmpty && !_animator.Modify(ref quad, context)) continue;
                 if (_modifier != null && !_modifier.Modify(ref quad, context)) continue;
                 if (quad.Color.a == 0) continue;
 
+                _drawn.Add(quad);
                 EmitQuad(vh, quad.Position.x, quad.Position.y, quad.Size.x, quad.Size.y,
                     quad.UvRect, quad.Layer, quad.Color, quad.IsColor);
             }
@@ -942,6 +1025,13 @@ namespace HappyText.UGUI
 
         private ITextQuadModifier _modifier;
         private float _animationTime;
+
+        [Tooltip("Advance AnimationTime automatically each frame. Turn off to drive it yourself " +
+                 "— a paused game should pause its text without the text knowing what paused means.")]
+        [SerializeField] private bool _animate = true;
+
+        private readonly TextAnimator _animator = new TextAnimator();
+        private bool _animatorBuilt;
 
         /// <summary>
         /// How many grapheme clusters to draw; -1 (the default) draws all.

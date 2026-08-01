@@ -26,6 +26,8 @@ namespace HappyText
 
         public IReadOnlyList<Sprite> Sprites => _sprites;
 
+        private HashSet<int> _unreadable;
+
         public int Count => _sprites.Count;
 
         public Sprite this[int index] =>
@@ -69,9 +71,16 @@ namespace HappyText
 
             if (!sprite.texture.isReadable)
             {
-                Debug.LogError($"HappyText: sprite '{sprite.name}' cannot be drawn inline because " +
-                    $"its texture '{sprite.texture.name}' is not readable. Tick Read/Write Enabled " +
-                    "on the texture importer.", sprite.texture);
+                // Once per sprite, not once per rebuild: a typewriter re-runs
+                // the mesh build on every revealed cluster, and an error per
+                // character is how a useful message becomes noise.
+                _unreadable ??= new HashSet<int>();
+                if (_unreadable.Add(sprite.GetInstanceID()))
+                {
+                    Debug.LogError($"HappyText: sprite '{sprite.name}' cannot be drawn inline " +
+                        $"because its texture '{sprite.texture.name}' is not readable. Tick " +
+                        "Read/Write Enabled on the texture importer.", sprite.texture);
+                }
                 return false;
             }
 

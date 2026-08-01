@@ -194,7 +194,12 @@ namespace HappyText
                             currentStyle = style;
                             currentSize = size;
                         }
-                        else if (font != current ||
+                        // A sprite never merges with its neighbour, even an
+                        // identical one. Two <sprite=0> placeholders compare
+                        // equal as styles, and merging them gives one advance
+                        // and one quad for two icons: a row of repeated icons
+                        // silently becomes a single icon on a short line.
+                        else if (font != current || style.IsSprite || currentStyle.IsSprite ||
                                  (styled && (size != currentSize || !style.Equals(currentStyle))))
                         {
                             _items.Add(new Item
@@ -411,6 +416,16 @@ namespace HappyText
                 // Per run, not per label: a <size=200%> word makes its line
                 // taller, and a raised one makes it taller still.
                 float scale = run.FontSize / run.Font.UnitsPerEm;
+                if (run.Style.IsSprite)
+                {
+                    // A sprite sits on the baseline and rises a full em, which
+                    // is taller than most fonts' ascenders. Taking the line's
+                    // height from the font the placeholder happened to resolve
+                    // to lets the icon poke into the line above.
+                    ascent = Math.Max(ascent, run.FontSize + run.BaselineShift);
+                    descent = Math.Max(descent, -run.BaselineShift);
+                    continue;
+                }
                 ascent = Math.Max(ascent, run.Font.Ascender * scale + run.BaselineShift);
                 descent = Math.Max(descent, -run.Font.Descender * scale - run.BaselineShift);
                 gap = Math.Max(gap, run.Font.LineGap * scale);

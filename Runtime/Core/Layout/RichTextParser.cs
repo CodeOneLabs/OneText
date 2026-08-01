@@ -34,12 +34,22 @@ namespace HappyText
         /// <summary>True if any markup was actually applied.</summary>
         public bool HasMarkup;
 
+        /// <summary>
+        /// Effect tags, as (name, parameters, text range). Effects are kept out
+        /// of <see cref="TextStyle"/> for the same reason alignment is: they do
+        /// not change how text is laid out, so making them split runs would
+        /// re-shape the text for something only the vertex pass reads.
+        /// </summary>
+        public readonly List<(string Name, TextEffectParameters Parameters, int Start, int End)>
+            Effects = new List<(string, TextEffectParameters, int, int)>();
+
         public void Clear()
         {
             Text = string.Empty;
             Spans.Clear();
             Links.Clear();
             Alignments.Clear();
+            Effects.Clear();
             HasMarkup = false;
         }
 
@@ -106,6 +116,8 @@ namespace HappyText
             public string LinkId;             // link only
             public bool HadAlignment;         // align only: was one in force before?
             public TextAlignment PreviousAlignment;
+            public TextEffectParameters EffectParameters; // effect only
+            public int EffectStart;
         }
 
         public static void Parse(string source, RichTextResult result) =>
@@ -121,7 +133,15 @@ namespace HappyText
         /// label cannot resolve is not a style.
         /// </summary>
         public static void Parse(string source, RichTextResult result,
-            Func<string, int> styleNames, Func<string, int> fontNames)
+            Func<string, int> styleNames, Func<string, int> fontNames) =>
+            Parse(source, result, styleNames, fontNames, null);
+
+        /// <summary>
+        /// Same, with a resolver for <c>&lt;sprite=name&gt;</c>. An index still
+        /// works; a name is what survives someone reordering the sheet.
+        /// </summary>
+        public static void Parse(string source, RichTextResult result,
+            Func<string, int> styleNames, Func<string, int> fontNames, Func<string, int> spriteNames)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             result.Clear();
@@ -162,7 +182,7 @@ namespace HappyText
                     consumed = ApplyClose(name, stack, result, output.Length, ref next);
                 else
                     consumed = ApplyOpen(name, argument, stack, result, output.Length, style,
-                        styleNames, fontNames, ref next, ref sprite);
+                        styleNames, fontNames, spriteNames, ref next, ref sprite);
 
                 if (!consumed)
                 {
@@ -208,9 +228,12 @@ namespace HappyText
             // does, and it is far less surprising than dropping the style.
             for (int i = stack.Count - 1; i >= 0; i--)
             {
-                if (stack[i].Name != "link") continue;
-                result.Links.Add(new TextLink(stack[i].LinkId, stack[i].LinkStart,
-                    output.Length - stack[i].LinkStart));
+                if (stack[i].Name == "link")
+                    result.Links.Add(new TextLink(stack[i].LinkId, stack[i].LinkStart,
+                        output.Length - stack[i].LinkStart));
+                else if (BuiltInEffects.Has(stack[i].Name))
+                    result.Effects.Add((stack[i].Name, stack[i].EffectParameters,
+                        stack[i].EffectStart, output.Length));
             }
 
             result.Text = output.ToString();
@@ -251,6 +274,20 @@ namespace HappyText
 
             name = s.Substring(nameStart, i - nameStart).ToLowerInvariant();
 
+            // `<wave amp=2 freq=1.5>`: a space after the name introduces an
+            // attribute list, which runs to the '>' and is handed to the tag to
+            // interpret. Only effect tags use it, but the reader has to allow
+            // it or the tag is malformed before anyone gets to look at it.
+            if (i < s.Length && s[i] == ' ')
+            {
+                int listStart = ++i;
+                while (i < s.Length && s[i] != '>' && s[i] != '<' && s[i] != '\n') i++;
+                if (i >= s.Length || s[i] != '>') return false;
+                argument = s.Substring(listStart, i - listStart).Trim();
+                after = i + 1;
+                return argument.Length > 0;
+            }
+
             if (i < s.Length && s[i] == '=')
             {
                 i++;
@@ -282,7 +319,7 @@ namespace HappyText
 
         private static bool ApplyOpen(string name, string argument, List<Open> stack,
             RichTextResult result, int position, TextStyle current,
-            Func<string, int> styleNames, Func<string, int> fontNames,
+            Func<string, int> styleNames, Func<string, int> fontNames, Func<string, int> spriteNames,
             ref TextStyle style, ref int sprite)
         {
             var previous = current;
@@ -376,15 +413,35 @@ namespace HappyText
                 {
                     // Reported back rather than emitted here: a sprite is a
                     // character, and the caller owns the text and its spans.
+                    if (string.IsNullOrEmpty(argument)) return false;
                     if (!int.TryParse(argument, NumberStyles.Integer,
-                            CultureInfo.InvariantCulture, out int index) || index < 0)
-                        return false;
+                            CultureInfo.InvariantCulture, out int index))
+                    {
+                        // A name, then — which is what survives someone
+                        // reordering the sheet, and is why IndexOf exists.
+                        index = spriteNames?.Invoke(argument) ?? -1;
+                    }
+                    if (index < 0) return false;
                     sprite = index;
                     return true;
                 }
 
                 default:
-                    return false;
+                {
+                    // Effect tags are looked up in the registry rather than
+                    // listed here, so a project can add one from user code and
+                    // have markup find it. A name nothing recognises stays
+                    // literal, exactly like any other unknown tag.
+                    if (!BuiltInEffects.Has(name)) return false;
+                    stack.Add(new Open
+                    {
+                        Name = name,
+                        Previous = previous,
+                        EffectParameters = ParseEffectParameters(argument),
+                        EffectStart = position,
+                    });
+                    return true;
+                }
             }
 
             stack.Add(new Open { Name = name, Previous = previous });
@@ -422,6 +479,9 @@ namespace HappyText
                     result.Alignments.Add((position, stack[i].HadAlignment
                         ? stack[i].PreviousAlignment
                         : DefaultAlignmentMarker));
+                if (BuiltInEffects.Has(stack[i].Name))
+                    result.Effects.Add((stack[i].Name, stack[i].EffectParameters,
+                        stack[i].EffectStart, position));
             }
 
             style = open.Previous;
@@ -486,6 +546,44 @@ namespace HappyText
                 case "end": alignment = TextAlignment.End; return true;
                 default: return false;
             }
+        }
+
+        /// <summary>
+        /// Reads an effect tag's arguments: <c>&lt;wave amp=2 freq=1.5&gt;</c>.
+        ///
+        /// Unset values come back as NaN rather than zero, so an effect can
+        /// tell "the author did not say" from "the author said none" — an
+        /// amplitude of 0 is a legitimate request for a still effect, and a
+        /// default of 0 would make every unparameterised tag do nothing.
+        /// </summary>
+        private static TextEffectParameters ParseEffectParameters(string argument)
+        {
+            float amplitude = float.NaN, frequency = float.NaN, speed = float.NaN, extra = float.NaN;
+            if (string.IsNullOrEmpty(argument))
+                return new TextEffectParameters(amplitude, frequency, speed, extra);
+
+            // A bare number is the amplitude: <shake=3> is what people write.
+            if (float.TryParse(argument, NumberStyles.Float, CultureInfo.InvariantCulture,
+                    out float bare))
+                return new TextEffectParameters(bare, frequency, speed, extra);
+
+            foreach (var pair in argument.Split(new[] { ' ', ',' },
+                         StringSplitOptions.RemoveEmptyEntries))
+            {
+                int equals = pair.IndexOf('=');
+                if (equals <= 0) continue;
+                if (!float.TryParse(pair.Substring(equals + 1), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out float value)) continue;
+
+                switch (pair.Substring(0, equals).ToLowerInvariant())
+                {
+                    case "amp": case "amplitude": amplitude = value; break;
+                    case "freq": case "frequency": frequency = value; break;
+                    case "speed": case "time": speed = value; break;
+                    case "extra": case "arg": extra = value; break;
+                }
+            }
+            return new TextEffectParameters(amplitude, frequency, speed, extra);
         }
 
         /// <summary>
