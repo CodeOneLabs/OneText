@@ -88,6 +88,46 @@ What replaced it, and what each part measures:
    the per-byte copy loops that fed it cost more than the upload itself, so
    every tile copy is a row-wise `NativeArray.Copy`.
 
+## Hardening — before M7
+
+Four failure classes we have no test for, each taken from a bug UniText
+shipped a fix for — several of them more than once, which is the useful
+signal. They are all in code we already have, they are all the kind that
+surface as "text is blank" or "a character silently disappeared" long after
+the change that caused them, and none of them is a day's work.
+
+1. **Statics across a play session with Domain Reload off.** UniText fixed
+   this three times (2.8.3, 2.12.1, 2.12.10: blank text, ghost quads). We hold
+   more static state than we used to: `SharedGlyphAtlas` owns a
+   `Texture2DArray`, `AtlasInvalidation` a registry, and the rasterizer now
+   keeps persistent `NativeArray` buffers and `[ThreadStatic]` scratch that no
+   longer die with a domain reload. A play-mode test that enters and exits
+   twice with reload disabled, then draws text, pins the whole class.
+
+2. **Glyph loss under atlas pressure.** UniText 2.8.3: "rasterizing many
+   glyphs in one frame could permanently drop some of them." Our
+   `EvictForFit` spares tiles used since the last flush, which is exactly the
+   guard that turns into a deadlock when one frame asks for more tiles than
+   the atlas holds — and what happens then is untested. The test is a frame
+   that requests more than fits, twice, asserting every glyph still resolves
+   afterwards and nothing is lost permanently.
+
+3. **CFF/PostScript outlines, overlapping subpaths, counters.** UniText fixed
+   distorted `.otf` curves (2.2.7), artifacts on overlapping or
+   self-intersecting contours (2.2.11) and on glyphs with holes (2.0.12). Our
+   test fonts are both TrueType, so the CFF path — a different hb-draw code
+   path, cubics instead of quadratics — has never been rendered in a test. It
+   needs an OFL `.otf` vendored next to the others and the SDF tests extended
+   to cover it, plus a glyph with overlapping contours and one with a counter.
+   This is the most urgent of the four: the flattening tolerance changed
+   recently, and cubic flattening is the half of it nothing exercises.
+
+4. **uGUI 2.6+ `ILayoutElement`.** UniText 2.8.1: the interface gained
+   max-size members on newer Unity 6 editors and the package stopped
+   compiling. We implement `ILayoutElement` too. Nothing breaks on the uGUI
+   2.0.0 this project resolves, so this is a scheduled failure rather than a
+   present one — a version-defined implementation now costs minutes.
+
 ## M7 — Rich text, sprites, emoji
 
 Markup (`<b> <i> <color> <size> <font> <align> <mark> <nobr>`) rides on the
@@ -122,11 +162,22 @@ R8) and the shader's coverage math, so it lands after the atlas work above.
 `Tests/Editor/PerformanceTests.cs` holds the budgets; every test logs its real
 number as a `[perf]` line, and CI runs them on 2021.3 and Unity 6.
 
-The head-to-head against TextMeshPro lives in the dev project, not in the
-package, so shipping never depends on TMP. UniText 1.0 is open source and
-takes the same dynamic-atlas approach (runtime Burst rasterization, one global
-`Texture2DArray`, LRU eviction, adaptive tile sizes, defragmentation), and
-publishes a "3–21× faster than TextMeshPro" claim without stated methodology.
-Reproducing that comparison under our own conditions is worth doing —
-**by measuring the built package, not by reading its source**, which
-`CONTRIBUTING.md` rules out.
+The head-to-head against TextMeshPro and UniText lives in the dev project, not
+in the package, so shipping never depends on either. Results and method are in
+`Docs/BENCHMARKS.md`; both comparisons were made **by measuring the built
+package, never by reading its source**, which `CONTRIBUTING.md` rules out.
+
+The "3–21× faster than TextMeshPro" claim that prompted the harness turns out
+to need no explanation: we reproduce that entire range ourselves against TMP's
+dynamic atlas, from 2.6× at one scenario's median to 21× at its p99, purely by
+choosing which TMP configuration to stand next to.
+
+Two things to correct about UniText before anything is published. Its 1.0 does
+**not** use one global `Texture2DArray` — measured, its font assets grow a list
+of separate 1024² textures and a label ends up with several canvas renderers,
+which is most of where our own numbers come from. And 1.0 is what the open
+repository ships, while the product is at 2.12: its 2.0.0 added a shared
+`Texture2DArray` atlas and Burst `IJobParallelFor` SDF/MSDF generation, and
+2.10.0 moved rasterization to compute shaders. **Any figure we publish has to
+name the version it measured**, and the interesting rerun is against 2.x, not
+against the one that predates the architecture we are comparing to.

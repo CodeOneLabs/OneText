@@ -68,12 +68,20 @@ scaled against that same ceiling.
 
 ## UniText
 
-[UniText](https://github.com/LightSideKittens/UniText) 1.0 (MIT) is the other
+[UniText](https://github.com/LightSideKittens/UniText) **1.0.0** (MIT) is the other
 HarfBuzz-based text engine for Unity, and the one whose performance claims
 prompted this harness. It was measured the same way, through the same
 `ITextSubject` interface, at the same 32 pt sampling and 4 px spread. The
 adapter is kept at `Docs/benchmarks/UniTextSubject.cs.txt`; the full three-way
 report is `Docs/benchmarks/three-way-report.md`.
+
+**The version matters and has to be quoted with any of these numbers.** 1.0.0
+is what the open repository ships; the product's changelog is at 2.12. Its
+2.0.0 added a shared `Texture2DArray` glyph atlas and Burst `IJobParallelFor`
+SDF/MSDF generation, and 2.10.0 moved rasterization to compute shaders — so the
+structural difference these numbers rest on (1.0 grows a list of separate
+atlas textures, and a label ends up with several canvas renderers) is a
+property of the version measured, not of the engine today.
 
 Its implementation was deliberately not read — only the package's public
 signatures and its Getting Started guide. Two things a black-box adapter has to
