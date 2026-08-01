@@ -14,6 +14,16 @@ namespace HappyText
     /// neither, they do nothing at all and say so through
     /// <see cref="TryGetStyled"/> — a wrong-looking bold is a bug report, and
     /// a silently ignored one is a question on the forum.
+    ///
+    /// <para><b>Lifetime.</b> Instanced faces borrow the parent face they were
+    /// interpolated from, so the stack outliving its fonts is not a supported
+    /// arrangement even with <c>ownsFonts: false</c>: disposing a regular face
+    /// while the stack is alive leaves its instanced bold pointing at a
+    /// destroyed face. Dispose the stack first. For the same reason,
+    /// <see cref="Clear"/> destroys instanced faces — nobody else holds a
+    /// reference to create them again — so a <see cref="TextLayoutResult"/>
+    /// still holding runs from this stack is stale once it is cleared, exactly
+    /// as it would be after the fonts themselves went away.</para>
     /// </summary>
     public sealed class FontStack : IDisposable
     {
@@ -40,10 +50,19 @@ namespace HappyText
         private readonly Dictionary<int, int> _coverage = new Dictionary<int, int>();
         private readonly bool _ownsFonts;
 
-        /// <summary>Weight applied when bold is synthesized from a `wght` axis.</summary>
+        /// <summary>
+        /// Weight applied when bold is instanced from a `wght` axis. Read once,
+        /// when a family's bold is first asked for: changing it afterwards does
+        /// not restyle faces already instanced, because their glyphs are
+        /// already in the atlas under that face's identity. Set it before the
+        /// first draw.
+        /// </summary>
         public float BoldWeight { get; set; } = 700f;
 
-        /// <summary>Slant applied when italic is synthesized from a `slnt` axis, in degrees.</summary>
+        /// <summary>
+        /// Slant applied when italic is instanced from a `slnt` axis, in
+        /// degrees. Same one-shot rule as <see cref="BoldWeight"/>.
+        /// </summary>
         public float ItalicSlant { get; set; } = -10f;
 
         /// <param name="ownsFonts">
@@ -169,6 +188,8 @@ namespace HappyText
             return true;
         }
 
+        // Linear: a stack is two or three families, and this runs once per
+        // styled family per style, not per character.
         private Entry FindEntry(FontData regular)
         {
             foreach (var entry in _entries)

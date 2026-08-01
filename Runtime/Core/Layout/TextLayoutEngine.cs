@@ -149,6 +149,11 @@ namespace HappyText
             byte paragraphLevel = BidiRuns.GetLogicalRuns(
                 text, start, end - start, settings.BaseDirection, _bidiRuns);
 
+            // Plain text takes the cheap path: no style lookup, no style
+            // comparison, no per-character size arithmetic. This is the common
+            // case and it has to cost what it cost before markup existed.
+            bool styled = settings.Spans != null && settings.Spans.Count > 0;
+
             foreach (var run in _bidiRuns)
             {
                 int runEnd = Math.Min(run.Start + run.Length, end);
@@ -166,16 +171,19 @@ namespace HappyText
                     // and neither must the style that base is drawn in.
                     if (_graphemeStart[i] || current == null)
                     {
-                        var style = ResolveStyle(settings, i);
-                        float size = style.ResolveSize(settings.FontSize);
-                        var font = ResolveFont(settings, style, cp);
+                        var style = styled ? ResolveStyle(settings, i) : TextStyle.Default;
+                        float size = styled ? style.ResolveSize(settings.FontSize) : settings.FontSize;
+                        var font = styled
+                            ? ResolveFont(settings, style, cp)
+                            : settings.Fonts.Resolve(cp);
                         if (current == null)
                         {
                             current = font;
                             currentStyle = style;
                             currentSize = size;
                         }
-                        else if (font != current || !style.Equals(currentStyle) || size != currentSize)
+                        else if (font != current ||
+                                 (styled && (size != currentSize || !style.Equals(currentStyle))))
                         {
                             _items.Add(new Item
                             {
@@ -207,15 +215,12 @@ namespace HappyText
                     _scratch);
 
                 float scale = item.FontSize / item.Font.UnitsPerEm;
-                float tracking = item.Style.LetterSpacingEm * item.FontSize;
+                int trackingUnits = TrackingUnits(item);
                 foreach (var glyph in _scratch)
                 {
                     int cluster = Math.Min(Math.Max(glyph.Cluster, item.Start), item.End - 1);
-                    _advances[cluster] += glyph.XAdvance * scale;
+                    _advances[cluster] += (glyph.XAdvance + TrackingFor(glyph, trackingUnits)) * scale;
                 }
-                if (tracking != 0f)
-                    for (int i = item.Start; i < item.End; i++)
-                        if (_graphemeStart[i]) _advances[i] += tracking;
             }
 
             return paragraphLevel;
@@ -440,11 +445,30 @@ namespace HappyText
                 result.Glyphs);
 
             float scale = item.FontSize / item.Font.UnitsPerEm;
-            float tracking = item.Style.LetterSpacingEm * item.FontSize;
+            // Letter spacing is baked into the glyphs' own advances, exactly as
+            // justification is. Adding it to the run's width instead would make
+            // the run claim a width its glyphs do not occupy: the text would
+            // draw at normal spacing inside a box sized for spaced-out text,
+            // which is a trailing gap when left-aligned and a visibly wrong
+            // line when right-aligned. It also has to be the same rule the
+            // wrapper measured with, or a line can be accepted as fitting and
+            // then come out wider.
+            int trackingUnits = TrackingUnits(item);
+            if (trackingUnits != 0f)
+            {
+                for (int i = glyphStart; i < result.Glyphs.Count; i++)
+                {
+                    var glyph = result.Glyphs[i];
+                    int extra = TrackingFor(glyph, trackingUnits);
+                    if (extra == 0) continue;
+                    result.Glyphs[i] = new ShapedGlyph(glyph.GlyphId, glyph.Cluster,
+                        glyph.XAdvance + extra, glyph.YAdvance, glyph.XOffset, glyph.YOffset);
+                }
+            }
+
             float width = 0f;
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
                 width += result.Glyphs[i].XAdvance * scale;
-            if (tracking != 0f) width += tracking * (result.Glyphs.Count - glyphStart);
 
             return new TextRun
             {
@@ -460,6 +484,22 @@ namespace HappyText
                 BaselineShift = item.Style.BaselineShiftEm * item.FontSize,
             };
         }
+
+        /// <summary>Letter spacing for a run, in the font's design units.</summary>
+        private static int TrackingUnits(in Item item) =>
+            item.Style.LetterSpacingEm == 0f
+                ? 0
+                : (int)Math.Round(item.Style.LetterSpacingEm * item.Font.UnitsPerEm);
+
+        /// <summary>
+        /// How much spacing a glyph gets. Zero-advance glyphs are marks sitting
+        /// on the glyph before them; spacing them would push the mark off its
+        /// base. Applying it to advancing glyphs only also makes the rule
+        /// identical in the measuring pass and the shaping pass, which is what
+        /// stops the wrapper and the renderer disagreeing about a line's width.
+        /// </summary>
+        private static int TrackingFor(in ShapedGlyph glyph, int trackingUnits) =>
+            glyph.XAdvance == 0 ? 0 : trackingUnits;
 
         private TextRun ShapeEllipsis(string text, in TextLayoutSettings settings, TextLayoutResult result,
             byte paragraphLevel, int textPosition)
@@ -631,7 +671,9 @@ namespace HappyText
             foreach (var entry in overrides)
             {
                 if (entry.Start > textStart) break;
-                alignment = entry.Alignment;
+                // A negative alignment is </align>: back to the label's own,
+                // not to some other override.
+                alignment = (int)entry.Alignment < 0 ? settings.Alignment : entry.Alignment;
             }
             return alignment;
         }

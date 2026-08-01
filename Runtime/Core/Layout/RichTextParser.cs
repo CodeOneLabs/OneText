@@ -66,6 +66,7 @@ namespace HappyText
             foreach (var entry in Alignments)
             {
                 if (entry.Start > index) break;
+                if ((int)entry.Alignment < 0) { found = false; continue; } // </align>
                 alignment = entry.Alignment;
                 found = true;
             }
@@ -100,9 +101,11 @@ namespace HappyText
         private struct Open
         {
             public string Name;
-            public TextStyle Previous;   // style to restore when this closes
-            public int LinkStart;        // link only
-            public string LinkId;        // link only
+            public TextStyle Previous;        // style to restore when this closes
+            public int LinkStart;             // link only
+            public string LinkId;             // link only
+            public bool HadAlignment;         // align only: was one in force before?
+            public TextAlignment PreviousAlignment;
         }
 
         public static void Parse(string source, RichTextResult result) =>
@@ -213,6 +216,13 @@ namespace HappyText
             result.Text = output.ToString();
         }
 
+        /// <summary>
+        /// Recorded by <c>&lt;/align&gt;</c> when nothing was overriding
+        /// alignment before it: "go back to whatever the label says", which is
+        /// not any particular alignment.
+        /// </summary>
+        internal const TextAlignment DefaultAlignmentMarker = (TextAlignment)(-1);
+
         // --------------------------------------------------------------- tags
 
         /// <summary>
@@ -278,11 +288,14 @@ namespace HappyText
             var previous = current;
             switch (name)
             {
-                case "b": style.Flags |= TextStyle.Flag.Bold; break;
-                case "i": style.Flags |= TextStyle.Flag.Italic; break;
-                case "u": style.Flags |= TextStyle.Flag.Underline; break;
-                case "s": style.Flags |= TextStyle.Flag.Strikethrough; break;
-                case "nobr": style.Flags |= TextStyle.Flag.NoBreak; break;
+                // These take no argument, so one makes the tag malformed —
+                // the same all-or-nothing rule the rest of the parser follows.
+                // <b=7> is more likely a typo than a bold.
+                case "b": if (argument != null) return false; style.Flags |= TextStyle.Flag.Bold; break;
+                case "i": if (argument != null) return false; style.Flags |= TextStyle.Flag.Italic; break;
+                case "u": if (argument != null) return false; style.Flags |= TextStyle.Flag.Underline; break;
+                case "s": if (argument != null) return false; style.Flags |= TextStyle.Flag.Strikethrough; break;
+                case "nobr": if (argument != null) return false; style.Flags |= TextStyle.Flag.NoBreak; break;
 
                 case "color":
                     if (!TryParseColor(argument, out var color)) return false;
@@ -310,9 +323,25 @@ namespace HappyText
                     break;
 
                 case "align":
+                {
                     if (!TryParseAlignment(argument, out var alignment)) return false;
+                    // Remember what was in force, so </align> can put it back.
+                    // Without this the tag is one-way: the rest of the text
+                    // keeps an alignment the author explicitly ended.
+                    bool had = result.Alignments.Count > 0;
+                    var previousAlignment = had
+                        ? result.Alignments[result.Alignments.Count - 1].Alignment
+                        : default;
                     result.Alignments.Add((position, alignment));
-                    break;
+                    stack.Add(new Open
+                    {
+                        Name = name,
+                        Previous = previous,
+                        HadAlignment = had,
+                        PreviousAlignment = previousAlignment,
+                    });
+                    return true;
+                }
 
                 case "style":
                 {
@@ -378,8 +407,22 @@ namespace HappyText
             }
 
             var open = stack[index];
-            if (open.Name == "link")
-                result.Links.Add(new TextLink(open.LinkId, open.LinkStart, position - open.LinkStart));
+
+            // Everything above the match is being closed too, implicitly. Their
+            // ranges still have to be reported: a link popped this way and not
+            // emitted here never gets another chance — it is off the stack
+            // before the end-of-input flush — and a link that silently vanishes
+            // is the failure this parser exists to avoid.
+            for (int i = stack.Count - 1; i >= index; i--)
+            {
+                if (stack[i].Name == "link")
+                    result.Links.Add(new TextLink(stack[i].LinkId, stack[i].LinkStart,
+                        position - stack[i].LinkStart));
+                if (stack[i].Name == "align")
+                    result.Alignments.Add((position, stack[i].HadAlignment
+                        ? stack[i].PreviousAlignment
+                        : DefaultAlignmentMarker));
+            }
 
             style = open.Previous;
             stack.RemoveRange(index, stack.Count - index);

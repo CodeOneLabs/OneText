@@ -120,6 +120,55 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void OutOfOrderClose_StillReportsALinkItClosesImplicitly()
+        {
+            // </b> closes the link too, because the link was opened inside it.
+            // The link is off the stack before the end-of-input flush, so if
+            // the close does not report its range, nothing ever will and the
+            // clickable text is silently not clickable.
+            var result = Parse("<b>see <link=docs>the manual</b> now");
+            Assert.AreEqual("see the manual now", result.Text);
+            Assert.AreEqual(1, result.Links.Count, "the link was dropped when </b> closed over it");
+            Assert.AreEqual("docs", result.Links[0].Id);
+            Assert.AreEqual("the manual",
+                result.Text.Substring(result.Links[0].Start, result.Links[0].Length));
+        }
+
+        [Test]
+        public void CloseAlign_RevertsToTheLabelsOwnAlignment()
+        {
+            // A one-way <align> is worse than none: the author wrote </align>
+            // and the rest of the document keeps the alignment anyway.
+            var result = Parse("<align=center>title</align>\nbody");
+            Assert.AreEqual("title\nbody", result.Text);
+
+            Assert.IsTrue(result.TryGetAlignment(0, out var title));
+            Assert.AreEqual(TextAlignment.Center, title);
+            Assert.IsFalse(result.TryGetAlignment(result.Text.Length - 1, out _),
+                "</align> did not give the alignment back");
+        }
+
+        [Test]
+        public void CloseAlign_RevertsToTheEnclosingOverride_NotToNothing()
+        {
+            var result = Parse("<align=right>a<align=center>b</align>c");
+            Assert.AreEqual("abc", result.Text);
+            Assert.IsTrue(result.TryGetAlignment(2, out var afterClose));
+            Assert.AreEqual(TextAlignment.Right, afterClose,
+                "</align> should restore the alignment it replaced, not clear everything");
+        }
+
+        [TestCase("<b=7>x", "<b=7>x")]
+        [TestCase("<i=1>x", "<i=1>x")]
+        [TestCase("<nobr=yes>x", "<nobr=yes>x")]
+        public void ArgumentOnAnArgumentlessTag_IsMalformed(string source, string expected)
+        {
+            // The all-or-nothing rule applies to arguments too: <b=7> is far
+            // more likely a typo than a request for bold.
+            Assert.AreEqual(expected, Parse(source).Text);
+        }
+
+        [Test]
         public void UnclosedTag_StylesTheRestOfTheText()
         {
             var result = Parse("normal <b>bold to the end");
@@ -308,27 +357,50 @@ namespace HappyText.Tests
             using var font = LoadFont(LatinFontPath);
             using var fonts = FontStack.Single(font);
 
-            // Wide enough that the phrase fits on a line of its own, narrow
-            // enough that it does not fit beside the surrounding words. nobr
-            // cannot save a phrase wider than the box, and should not try:
-            // the alternative to breaking it is unbounded overflow.
             const string plain = "word keep this together word";
             const string tagged = "word <nobr>keep this together</nobr> word";
-            var wrapped = Layout(fonts, Parse(plain), 24f, 300f);
-            var nobr = Layout(fonts, Parse(tagged), 24f, 300f);
+            const string phrase = "keep this together";
 
-            Assert.Greater(wrapped.Lines.Count, 1, "the test needs the plain version to wrap");
-
-            // Every line of the nobr version must contain all of the phrase or
-            // none of it.
-            foreach (var line in nobr.Lines)
+            // The box width is searched for rather than guessed: it has to be
+            // narrow enough that greedy wrapping breaks *inside* the phrase and
+            // wide enough that the phrase fits on a line of its own. Pick it by
+            // hand and the test quietly stops proving anything the first time a
+            // font metric moves — which is exactly how this test failed to
+            // discriminate before.
+            float box = -1f;
+            for (float candidate = 120f; candidate <= 400f; candidate += 5f)
             {
-                string text = Parse(tagged).Text.Substring(line.TextStart, line.TextLength);
-                bool startsPhrase = text.Contains("keep");
-                if (!startsPhrase) continue;
-                StringAssert.Contains("together", text,
-                    "<nobr> let the phrase break across lines");
+                if (!SplitsThePhrase(fonts, plain, phrase, candidate)) continue;
+                if (Layout(fonts, Parse(phrase), 24f, candidate).Lines.Count != 1) continue;
+                box = candidate;
+                break;
             }
+            Assert.Greater(box, 0f, "no width both splits the phrase and fits it — check the font");
+
+            Assert.IsTrue(SplitsThePhrase(fonts, plain, phrase, box),
+                "without <nobr> the phrase must actually break, or this test proves nothing");
+            Assert.IsFalse(SplitsThePhrase(fonts, Parse(tagged).Text, phrase, box, tagged),
+                $"<nobr> let the phrase break across lines at {box}px");
+        }
+
+        /// <summary>True if any line contains part of the phrase but not all of it.</summary>
+        private static bool SplitsThePhrase(FontStack fonts, string text, string phrase,
+            float box, string source = null)
+        {
+            var result = Layout(fonts, Parse(source ?? text), 24f, box);
+            string[] words = phrase.Split(' ');
+            foreach (var line in result.Lines)
+            {
+                string lineText = text.Substring(line.TextStart, line.TextLength);
+                bool any = false, all = true;
+                foreach (var word in words)
+                {
+                    if (lineText.Contains(word)) any = true;
+                    else all = false;
+                }
+                if (any && !all) return true;
+            }
+            return false;
         }
 
         [Test]
@@ -345,6 +417,64 @@ namespace HappyText.Tests
             float secondX = result.Runs[result.Lines[1].RunStart].X;
             Assert.AreEqual(0f, firstX, 0.001f, "the first line was not overridden");
             Assert.Greater(secondX, 1f, "<align=right> did not move its line");
+        }
+
+        [Test]
+        public void LetterSpacing_MovesTheGlyphs_NotJustTheWidth()
+        {
+            using var font = LoadFont(LatinFontPath);
+            using var fonts = FontStack.Single(font);
+
+            var plain = Layout(fonts, Parse("AAAA"));
+            var spaced = Layout(fonts, Parse("<cspace=0.25>AAAA</cspace>"));
+
+            Assert.Greater(spaced.Width, plain.Width, "<cspace> did not widen the run");
+
+            // The width has to come from the glyphs, not be asserted over the
+            // top of them: a run that claims a width its glyphs do not occupy
+            // draws with a trailing gap when left-aligned and lands in the
+            // wrong place when right-aligned.
+            float fromGlyphs = 0f;
+            foreach (var run in spaced.Runs)
+            {
+                float scale = run.FontSize / run.Font.UnitsPerEm;
+                for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
+                    fromGlyphs += spaced.Glyphs[i].XAdvance * scale;
+            }
+            Assert.AreEqual(spaced.Width, fromGlyphs, 0.01f,
+                "the run's width and its glyphs' advances disagree");
+        }
+
+        [Test]
+        public void LetterSpacing_MeasuresTheSameWayItWraps()
+        {
+            using var font = LoadFont(LatinFontPath);
+            using var fonts = FontStack.Single(font);
+
+            // If the wrapper measured tracking differently from the shaper, a
+            // line would be accepted as fitting and then come out wider than
+            // the box it was accepted into.
+            const float box = 260f;
+            var result = Layout(fonts, Parse("<cspace=0.3>the quick brown fox jumps</cspace>"), 24f, box);
+            foreach (var line in result.Lines)
+                Assert.LessOrEqual(line.Width, box + 0.5f,
+                    "a line was wrapped as fitting and then measured wider than the box");
+        }
+
+        [Test]
+        public void BaselineShift_RaisesTheRunAndTheLine()
+        {
+            using var font = LoadFont(LatinFontPath);
+            using var fonts = FontStack.Single(font);
+
+            var plain = Layout(fonts, Parse("xx"));
+            var raised = Layout(fonts, Parse("x<voffset=0.5>x</voffset>"));
+
+            Assert.Greater(raised.Height, plain.Height, "a raised run must make its line taller");
+            bool sawShift = false;
+            foreach (var run in raised.Runs)
+                if (run.BaselineShift > 0f) sawShift = true;
+            Assert.IsTrue(sawShift, "<voffset> did not reach the run");
         }
 
         [Test]
