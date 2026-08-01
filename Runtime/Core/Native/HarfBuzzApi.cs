@@ -42,6 +42,28 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_font_destroy(IntPtr font);
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_font_get_h_extents(IntPtr font, out HBFontExtents extents);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_font_get_nominal_glyph(IntPtr font, uint unicode, out uint glyph);
+
+        // --- variable fonts ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_ot_var_has_data(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_ot_var_get_axis_count(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe uint hb_ot_var_get_axis_infos(IntPtr face, uint startOffset,
+            ref uint axesCount, HBVarAxisInfo* axesArray);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe void hb_font_set_variations(IntPtr font,
+            HBVariation* variations, uint variationsLength);
+
         // --- buffer / shaping ---
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -124,6 +146,39 @@ namespace HappyText.Native
         public uint Cluster;   // UTF-16 code-unit index into the source string
         public uint Var1;
         public uint Var2;
+    }
+
+    /// <summary>hb_font_extents_t: three metrics plus nine private fields.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBFontExtents
+    {
+        public int Ascender;
+        public int Descender;
+        public int LineGap;
+        private int _reserved9, _reserved8, _reserved7, _reserved6, _reserved5;
+        private int _reserved4, _reserved3, _reserved2, _reserved1;
+    }
+
+    /// <summary>hb_variation_t: one variation axis setting.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBVariation
+    {
+        public uint Tag;
+        public float Value;
+    }
+
+    /// <summary>hb_ot_var_axis_info_t.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBVarAxisInfo
+    {
+        public uint AxisIndex;
+        public uint Tag;
+        public uint NameId;
+        public uint Flags;
+        public float MinValue;
+        public float DefaultValue;
+        public float MaxValue;
+        private uint _reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -64,6 +64,15 @@ namespace HappyText
         /// </summary>
         public static void Split(FontData font, List<ShapedGlyph> glyphs,
             List<Cluster> clusters, List<PositionedGlyph> positioned,
+            float maxWidthUnits, float mergeGapUnits) =>
+            Split(font, glyphs, 0, glyphs.Count, clusters, positioned, maxWidthUnits, mergeGapUnits);
+
+        /// <summary>
+        /// Same, for one slice of a shared glyph buffer — the layout engine
+        /// packs every run of a text block into a single list.
+        /// </summary>
+        public static void Split(FontData font, List<ShapedGlyph> glyphs, int start, int count,
+            List<Cluster> clusters, List<PositionedGlyph> positioned,
             float maxWidthUnits, float mergeGapUnits)
         {
             clusters.Clear();
@@ -72,7 +81,7 @@ namespace HappyText
             var spans = t_spans ??= new List<InkSpan>();
             spans.Clear();
             int pen = 0;
-            for (int i = 0; i < glyphs.Count; i++)
+            for (int i = start; i < start + count; i++)
             {
                 var g = glyphs[i];
                 if (font.TryGetInkBounds(g.GlyphId, out var lo, out var hi))

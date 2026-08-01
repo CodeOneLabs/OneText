@@ -7,8 +7,9 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M0 — scaffolding)**. Not usable yet. Star/watch
-> to follow along.
+> Status: **early development (M4 — layout)**. Shaping, SDF rendering, the
+> Unicode algorithms and the layout engine are in; the uGUI component is
+> usable but not yet polished. Star/watch to follow along.
 
 ## Why
 
@@ -37,11 +38,11 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 
 | Milestone | Scope |
 |---|---|
-| M0 | Package scaffolding, repo, CI |
-| M1 | HarfBuzz + FreeType bindings; first shaped glyphs on screen |
-| M2 | SDF atlas pipeline (Burst rasterizer, Texture2DArray, LRU) |
-| M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) |
-| M4 | Layout, alignment, font stacks & fallback, variable fonts |
+| M0 | Package scaffolding, repo, CI — **done** |
+| M1 | HarfBuzz + FreeType bindings; first shaped glyphs on screen — **done** |
+| M2 | SDF atlas pipeline (Burst rasterizer, Texture2DArray, LRU) — **done** |
+| M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) — **done**, validated against the full UCD conformance suites |
+| M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
 | M5 | uGUI component polish: input field, links/click events, inspector UX |
 | M6 | Rich text markup, style system, emoji |
 

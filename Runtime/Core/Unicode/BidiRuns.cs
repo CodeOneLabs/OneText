@@ -23,6 +23,62 @@ namespace HappyText.Unicode
             public bool IsRightToLeft => (Level & 1) != 0;
         }
 
+        /// <summary>
+        /// Computes runs in <em>logical</em> order, covering the range without
+        /// gaps — line breaking works in logical order, and each line reorders
+        /// its own runs visually afterwards.
+        /// </summary>
+        /// <param name="text">Text containing the paragraph.</param>
+        /// <param name="start">Paragraph start, in UTF-16 code units.</param>
+        /// <param name="length">Paragraph length, in UTF-16 code units.</param>
+        /// <param name="paragraphDirection">0 = LTR, 1 = RTL, BidiAlgorithm.AutoDirection = auto.</param>
+        /// <param name="output">Cleared and filled with runs in logical order.</param>
+        /// <returns>The resolved paragraph level.</returns>
+        public static byte GetLogicalRuns(string text, int start, int length,
+            byte paragraphDirection, List<Run> output)
+        {
+            output.Clear();
+            if (string.IsNullOrEmpty(text) || length <= 0) return 0;
+
+            var cps = t_cps ??= new List<int>();
+            var cpStarts = t_cpStarts ??= new List<int>();
+            cps.Clear();
+            cpStarts.Clear();
+            int end = start + length;
+            for (int i = start; i < end;)
+            {
+                cps.Add(char.ConvertToUtf32(text, i));
+                cpStarts.Add(i);
+                i += char.IsHighSurrogate(text[i]) ? 2 : 1;
+            }
+            cpStarts.Add(end); // sentinel: end offset of the last codepoint
+
+            var levels = new byte[cps.Count];
+            var removed = new bool[cps.Count];
+            var visual = t_visual ??= new List<int>();
+            byte para = BidiAlgorithm.Resolve(cps, paragraphDirection, levels, removed, visual);
+
+            // Characters removed by X9 (embedding controls) produce no glyphs but
+            // must not punch holes in the coverage: they inherit the run they sit in.
+            for (int i = 0; i < cps.Count; i++)
+                if (removed[i]) levels[i] = i > 0 ? levels[i - 1] : para;
+
+            int runStart = 0;
+            for (int i = 1; i <= cps.Count; i++)
+            {
+                if (i < cps.Count && levels[i] == levels[runStart]) continue;
+                output.Add(new Run
+                {
+                    Start = cpStarts[runStart],
+                    Length = cpStarts[i] - cpStarts[runStart],
+                    Level = levels[runStart],
+                });
+                runStart = i;
+            }
+
+            return para;
+        }
+
         [System.ThreadStatic] private static List<int> t_cps;
         [System.ThreadStatic] private static List<int> t_cpStarts;
         [System.ThreadStatic] private static List<int> t_visual;

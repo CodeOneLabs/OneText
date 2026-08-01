@@ -68,16 +68,20 @@ namespace HappyText
             private readonly IntPtr _font;
             private readonly long _id; // glyph id, or a cluster hash (top bit set)
             private readonly int _ppem;
+            private readonly int _generation; // variable-font instance
 
-            public Key(IntPtr font, long id, int ppem)
+            public Key(FontData font, long id, int ppem)
             {
-                _font = font;
+                _font = font.Font;
                 _id = id;
                 _ppem = ppem;
+                _generation = font.Generation;
             }
 
-            public bool Equals(Key o) => _font == o._font && _id == o._id && _ppem == o._ppem;
-            public override int GetHashCode() => HashCode.Combine(_font, _id, _ppem);
+            public bool Equals(Key o) => _font == o._font && _id == o._id &&
+                _ppem == o._ppem && _generation == o._generation;
+
+            public override int GetHashCode() => HashCode.Combine(_font, _id, _ppem, _generation);
         }
 
         private sealed class Entry
@@ -129,7 +133,7 @@ namespace HappyText
         public GlyphLocation GetOrAdd(FontData font, uint glyphId, float pixelsPerEm = 64f)
         {
             int ppem = QuantizePixelsPerEm(pixelsPerEm);
-            var key = new Key(font.Font, glyphId, ppem);
+            var key = new Key(font, glyphId, ppem);
             if (_entries.TryGetValue(key, out var hit))
             {
                 if (hit.HasSlot)
@@ -151,7 +155,7 @@ namespace HappyText
             List<PositionedGlyph> positioned, int start, int count, long hash)
         {
             int ppem = QuantizePixelsPerEm(pixelsPerEm);
-            var key = new Key(font.Font, hash, ppem);
+            var key = new Key(font, hash, ppem);
             if (_entries.TryGetValue(key, out var hit))
             {
                 if (hit.HasSlot)

@@ -1,0 +1,537 @@
+using System;
+using System.Collections.Generic;
+using HappyText.Unicode;
+
+namespace HappyText
+{
+    /// <summary>
+    /// Stage 4 of the pipeline: turns a string into positioned lines of shaped
+    /// glyphs. Paragraphs split at mandatory breaks (UAX #14), each paragraph
+    /// resolves its bidi levels (UAX #9) and splits into runs by level and by
+    /// font coverage, lines wrap at break opportunities (UAX #14) with an
+    /// emergency break at grapheme cluster boundaries (UAX #29), and every line
+    /// is reordered visually before it is placed.
+    ///
+    /// The engine has no UI-framework dependency: it produces a
+    /// <see cref="TextLayoutResult"/> that any frontend can turn into a mesh.
+    /// </summary>
+    public sealed class TextLayoutEngine : IDisposable
+    {
+        private const string EllipsisText = "…";
+
+        /// <summary>A stretch of text with a single font and bidi level, in logical order.</summary>
+        private struct Item
+        {
+            public FontData Font;
+            public byte Level;
+            public int Start, End;
+        }
+
+        private readonly Shaper _shaper = new Shaper();
+        private readonly List<BidiRuns.Run> _bidiRuns = new List<BidiRuns.Run>();
+        private readonly List<Item> _items = new List<Item>();
+        private readonly List<int> _graphemes = new List<int>();
+        private readonly List<ShapedGlyph> _scratch = new List<ShapedGlyph>();
+        private readonly List<TextRun> _lineRuns = new List<TextRun>();
+
+        private LineBreaker.Opportunity[] _opportunities = new LineBreaker.Opportunity[64];
+        private float[] _advances = new float[64];
+        private bool[] _graphemeStart = new bool[65];
+
+        /// <summary>Lays <paramref name="text"/> out into <paramref name="result"/>.</summary>
+        public void Layout(string text, in TextLayoutSettings settings, TextLayoutResult result)
+        {
+            result.Clear();
+            var primary = settings.Fonts?.Primary;
+            if (primary == null || settings.FontSize <= 0f) return;
+
+            int n = text?.Length ?? 0;
+            if (n == 0)
+            {
+                // An empty label still occupies one line box.
+                result.Height = LineHeight(primary, settings);
+                return;
+            }
+
+            EnsureCapacity(n);
+            LineBreaker.Analyze(text, _opportunities);
+            TextSegmenter.GraphemeBoundaries(text, _graphemes);
+            Array.Clear(_graphemeStart, 0, n + 1);
+            foreach (int boundary in _graphemes) _graphemeStart[boundary] = true;
+
+            float cursorY = 0f;
+            for (int paragraphStart = 0; paragraphStart < n;)
+            {
+                int paragraphEnd = paragraphStart + 1;
+                while (paragraphEnd < n && _opportunities[paragraphEnd] != LineBreaker.Opportunity.Mandatory)
+                    paragraphEnd++;
+                if (paragraphEnd > n) paragraphEnd = n;
+
+                // The newline characters themselves are not rendered.
+                int contentEnd = paragraphEnd;
+                while (contentEnd > paragraphStart && IsMandatoryBreakChar(text, contentEnd - 1))
+                    contentEnd--;
+
+                byte paragraphLevel = BuildItems(text, settings, paragraphStart, contentEnd);
+                WrapParagraph(text, settings, result, paragraphStart, contentEnd, paragraphLevel, ref cursorY);
+
+                paragraphStart = paragraphEnd;
+            }
+
+            result.Height = cursorY;
+            foreach (var line in result.Lines)
+                if (line.Width > result.Width) result.Width = line.Width;
+
+            Align(settings, result);
+        }
+
+        /// <summary>Convenience overload for a single font.</summary>
+        public void Layout(string text, FontData font, float fontSize, TextLayoutResult result)
+        {
+            using var stack = FontStack.Single(font);
+            Layout(text, TextLayoutSettings.Default(stack, fontSize), result);
+        }
+
+        private void EnsureCapacity(int length)
+        {
+            if (_opportunities.Length < length + 1)
+                _opportunities = new LineBreaker.Opportunity[length * 2 + 2];
+            if (_advances.Length < length + 1)
+                _advances = new float[length * 2 + 2];
+            if (_graphemeStart.Length < length + 1)
+                _graphemeStart = new bool[length * 2 + 2];
+        }
+
+        // ------------------------------------------------------------ itemization
+
+        /// <summary>
+        /// Splits [start, end) into runs of one bidi level and one font, shapes
+        /// each for measurement, and records per-character advances.
+        /// </summary>
+        private byte BuildItems(string text, in TextLayoutSettings settings, int start, int end)
+        {
+            _items.Clear();
+            Array.Clear(_advances, start, Math.Max(0, end - start));
+            if (start >= end) return settings.BaseDirection == BidiAlgorithm.AutoDirection
+                ? (byte)0 : settings.BaseDirection;
+
+            byte paragraphLevel = BidiRuns.GetLogicalRuns(
+                text, start, end - start, settings.BaseDirection, _bidiRuns);
+
+            foreach (var run in _bidiRuns)
+            {
+                int runEnd = Math.Min(run.Start + run.Length, end);
+                FontData current = null;
+                int itemStart = run.Start;
+                for (int i = run.Start; i < runEnd;)
+                {
+                    int cp = char.ConvertToUtf32(text, i);
+                    int width = char.IsHighSurrogate(text[i]) ? 2 : 1;
+
+                    // Font selection happens per grapheme cluster: marks must
+                    // never be split away from the base they attach to.
+                    if (_graphemeStart[i])
+                    {
+                        var font = settings.Fonts.Resolve(cp);
+                        if (current == null)
+                        {
+                            current = font;
+                        }
+                        else if (font != current)
+                        {
+                            _items.Add(new Item { Font = current, Level = run.Level, Start = itemStart, End = i });
+                            current = font;
+                            itemStart = i;
+                        }
+                    }
+                    else if (current == null)
+                    {
+                        current = settings.Fonts.Resolve(cp);
+                    }
+
+                    i += width;
+                }
+                if (current != null && itemStart < runEnd)
+                    _items.Add(new Item { Font = current, Level = run.Level, Start = itemStart, End = runEnd });
+            }
+
+            foreach (var item in _items)
+            {
+                _scratch.Clear();
+                _shaper.Shape(item.Font, text, item.Start, item.End - item.Start,
+                    (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
+                    _scratch);
+
+                float scale = settings.FontSize / item.Font.UnitsPerEm;
+                foreach (var glyph in _scratch)
+                {
+                    int cluster = Math.Min(Math.Max(glyph.Cluster, item.Start), item.End - 1);
+                    _advances[cluster] += glyph.XAdvance * scale;
+                }
+            }
+
+            return paragraphLevel;
+        }
+
+        // ------------------------------------------------------------- wrapping
+
+        private void WrapParagraph(string text, in TextLayoutSettings settings, TextLayoutResult result,
+            int start, int end, byte paragraphLevel, ref float cursorY)
+        {
+            if (start >= end)
+            {
+                EmitLine(text, settings, result, start, end, true, false, paragraphLevel, ref cursorY);
+                return;
+            }
+
+            for (int lineStart = start; lineStart < end;)
+            {
+                int lineEnd = FindLineEnd(text, settings, lineStart, end);
+                bool last = lineEnd >= end;
+                if (!EmitLine(text, settings, result, lineStart, lineEnd, last, false, paragraphLevel, ref cursorY))
+                    return; // the line did not fit the height budget
+                lineStart = lineEnd;
+            }
+        }
+
+        /// <summary>Greedy line breaking: the last opportunity whose line still fits.</summary>
+        private int FindLineEnd(string text, in TextLayoutSettings settings, int lineStart, int end)
+        {
+            if (settings.Wrap == TextWrap.NoWrap || settings.MaxWidth <= 0f) return end;
+
+            if (MeasureVisible(text, lineStart, end) <= settings.MaxWidth) return end;
+
+            int best = -1;
+            float width = 0f;
+            for (int i = lineStart + 1; i <= end; i++)
+            {
+                width += _advances[i - 1];
+                if (i >= end || _opportunities[i] != LineBreaker.Opportunity.Allowed) continue;
+                if (width - TrailingSpaceWidth(text, lineStart, i) <= settings.MaxWidth) best = i;
+                else break;
+            }
+            if (best > lineStart) return best;
+
+            // Emergency break: no opportunity fits, so break the word itself at
+            // the last grapheme cluster boundary that fits (never zero-length).
+            int lastFit = -1;
+            width = 0f;
+            for (int i = lineStart + 1; i <= end; i++)
+            {
+                width += _advances[i - 1];
+                if (i >= end || !_graphemeStart[i]) continue;
+                if (width <= settings.MaxWidth) lastFit = i;
+                else break;
+            }
+            if (lastFit > lineStart) return lastFit;
+
+            for (int i = lineStart + 1; i <= end; i++)
+                if (i == end || _graphemeStart[i]) return i;
+            return end;
+        }
+
+        private float MeasureVisible(string text, int start, int end)
+        {
+            float width = 0f;
+            for (int i = start; i < end; i++) width += _advances[i];
+            return width - TrailingSpaceWidth(text, start, end);
+        }
+
+        private float TrailingSpaceWidth(string text, int start, int end)
+        {
+            float width = 0f;
+            for (int i = end - 1; i >= start && char.IsWhiteSpace(text[i]); i--) width += _advances[i];
+            return width;
+        }
+
+        // ----------------------------------------------------------- line output
+
+        /// <returns>False if the line was dropped because the box is full.</returns>
+        private bool EmitLine(string text, in TextLayoutSettings settings, TextLayoutResult result,
+            int start, int end, bool lastInParagraph, bool withEllipsis, byte paragraphLevel,
+            ref float cursorY)
+        {
+            int runStart = result.Runs.Count;
+            int glyphStart = result.Glyphs.Count;
+
+            _lineRuns.Clear();
+            foreach (var item in _items)
+            {
+                int s = Math.Max(item.Start, start);
+                int e = Math.Min(item.End, end);
+                if (s >= e) continue;
+                _lineRuns.Add(ShapeRun(text, settings, result, item.Font, item.Level, s, e));
+            }
+            if (withEllipsis)
+            {
+                _lineRuns.Add(ShapeEllipsis(text, settings, result, paragraphLevel, end));
+            }
+
+            float ascent = 0f, descent = 0f, gap = 0f;
+            foreach (var run in _lineRuns)
+            {
+                float scale = settings.FontSize / run.Font.UnitsPerEm;
+                ascent = Math.Max(ascent, run.Font.Ascender * scale);
+                descent = Math.Max(descent, -run.Font.Descender * scale);
+                gap = Math.Max(gap, run.Font.LineGap * scale);
+            }
+            if (_lineRuns.Count == 0)
+            {
+                var font = settings.Fonts.Primary;
+                float scale = settings.FontSize / font.UnitsPerEm;
+                ascent = font.Ascender * scale;
+                descent = -font.Descender * scale;
+                gap = font.LineGap * scale;
+            }
+
+            float spacing = settings.LineSpacing > 0f ? settings.LineSpacing : 1f;
+            float height = (ascent + descent + gap) * spacing;
+
+            // Height budget: keep at least one line, then stop. The re-emitted
+            // ellipsis line is exempt — it replaces a line that already fit.
+            if (!withEllipsis && settings.MaxHeight > 0f && settings.Overflow != TextOverflow.Overflow &&
+                result.Lines.Count > 0 && cursorY + height > settings.MaxHeight)
+            {
+                result.Runs.RemoveRange(runStart, result.Runs.Count - runStart);
+                result.Glyphs.RemoveRange(glyphStart, result.Glyphs.Count - glyphStart);
+                result.Truncated = true;
+                if (settings.Overflow == TextOverflow.Ellipsis) ApplyEllipsis(text, settings, result);
+                return false;
+            }
+
+            float visibleWidth = MeasureRuns(_lineRuns) - TrailingSpaceWidth(text, start, end);
+            if (settings.Alignment == TextAlignment.Justified && !lastInParagraph &&
+                settings.MaxWidth > 0f && visibleWidth < settings.MaxWidth)
+            {
+                Justify(text, settings, result, settings.MaxWidth - visibleWidth);
+                visibleWidth = MeasureRuns(_lineRuns) - TrailingSpaceWidth(text, start, end);
+            }
+
+            ReorderVisually(_lineRuns, paragraphLevel);
+
+            float baseline = cursorY + (height - (ascent + descent)) * 0.5f + ascent;
+            float x = 0f;
+            foreach (var run in _lineRuns)
+            {
+                var placed = run;
+                placed.X = x;
+                placed.Baseline = baseline;
+                result.Runs.Add(placed);
+                x += run.Width;
+            }
+
+            result.Lines.Add(new TextLine
+            {
+                RunStart = runStart,
+                RunCount = result.Runs.Count - runStart,
+                TextStart = start,
+                TextLength = end - start,
+                Width = visibleWidth,
+                Baseline = baseline,
+                Ascent = ascent,
+                Descent = descent,
+                Height = height,
+                ParagraphLevel = paragraphLevel,
+                IsParagraphEnd = lastInParagraph,
+            });
+
+            cursorY += height;
+            return true;
+        }
+
+        private TextRun ShapeRun(string text, in TextLayoutSettings settings, TextLayoutResult result,
+            FontData font, byte level, int start, int end)
+        {
+            int glyphStart = result.Glyphs.Count;
+            _shaper.Shape(font, text, start, end - start,
+                (level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
+                result.Glyphs);
+
+            float scale = settings.FontSize / font.UnitsPerEm;
+            float width = 0f;
+            for (int i = glyphStart; i < result.Glyphs.Count; i++)
+                width += result.Glyphs[i].XAdvance * scale;
+
+            return new TextRun
+            {
+                Font = font,
+                GlyphStart = glyphStart,
+                GlyphCount = result.Glyphs.Count - glyphStart,
+                TextStart = start,
+                TextLength = end - start,
+                Width = width,
+                Level = level,
+            };
+        }
+
+        private TextRun ShapeEllipsis(string text, in TextLayoutSettings settings, TextLayoutResult result,
+            byte paragraphLevel, int textPosition)
+        {
+            var font = settings.Fonts.Resolve(EllipsisText[0]);
+            var run = ShapeRun(EllipsisText, settings, result, font, paragraphLevel, 0, EllipsisText.Length);
+            run.TextStart = textPosition;
+            run.TextLength = 0;
+            return run;
+        }
+
+        /// <summary>Re-emits the last line shortened by an ellipsis.</summary>
+        private void ApplyEllipsis(string text, in TextLayoutSettings settings, TextLayoutResult result)
+        {
+            if (result.Lines.Count == 0) return;
+
+            var line = result.Lines[result.Lines.Count - 1];
+            int firstRun = line.RunStart;
+            int firstGlyph = result.Runs[firstRun].GlyphStart;
+            result.Runs.RemoveRange(firstRun, result.Runs.Count - firstRun);
+            result.Glyphs.RemoveRange(firstGlyph, result.Glyphs.Count - firstGlyph);
+            result.Lines.RemoveAt(result.Lines.Count - 1);
+
+            float cursorY = line.Baseline - (line.Height - (line.Ascent + line.Descent)) * 0.5f - line.Ascent;
+
+            int start = line.TextStart;
+            int end = start + line.TextLength;
+            if (settings.MaxWidth > 0f)
+            {
+                var ellipsisFont = settings.Fonts.Resolve(EllipsisText[0]);
+                float ellipsisWidth = Measure(EllipsisText, settings, ellipsisFont);
+                while (end > start &&
+                       MeasureVisible(text, start, end) + ellipsisWidth > settings.MaxWidth)
+                {
+                    end--;
+                    while (end > start && !_graphemeStart[end]) end--;
+                }
+            }
+
+            EmitLine(text, settings, result, start, end, true, true, line.ParagraphLevel, ref cursorY);
+        }
+
+        private float Measure(string text, in TextLayoutSettings settings, FontData font)
+        {
+            _scratch.Clear();
+            _shaper.Shape(font, text, 0, text.Length, Shaper.Direction.LeftToRight, _scratch);
+            float scale = settings.FontSize / font.UnitsPerEm;
+            float width = 0f;
+            foreach (var glyph in _scratch) width += glyph.XAdvance * scale;
+            return width;
+        }
+
+        private static float MeasureRuns(List<TextRun> runs)
+        {
+            float width = 0f;
+            foreach (var run in runs) width += run.Width;
+            return width;
+        }
+
+        /// <summary>Spreads the slack of a justified line across its spaces.</summary>
+        private void Justify(string text, in TextLayoutSettings settings, TextLayoutResult result, float slack)
+        {
+            int spaces = 0;
+            foreach (var run in _lineRuns)
+                for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
+                    if (IsExpandableSpace(text, result.Glyphs[i].Cluster)) spaces++;
+            if (spaces == 0 || slack <= 0f) return;
+
+            float perSpace = slack / spaces;
+            for (int r = 0; r < _lineRuns.Count; r++)
+            {
+                var run = _lineRuns[r];
+                float scale = settings.FontSize / run.Font.UnitsPerEm;
+                int extraUnits = (int)Math.Round(perSpace / scale);
+                float added = 0f;
+                for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
+                {
+                    var glyph = result.Glyphs[i];
+                    if (!IsExpandableSpace(text, glyph.Cluster)) continue;
+                    result.Glyphs[i] = new ShapedGlyph(glyph.GlyphId, glyph.Cluster,
+                        glyph.XAdvance + extraUnits, glyph.YAdvance, glyph.XOffset, glyph.YOffset);
+                    added += extraUnits * scale;
+                }
+                run.Width += added;
+                _lineRuns[r] = run;
+            }
+        }
+
+        private static bool IsExpandableSpace(string text, int index) =>
+            index >= 0 && index < text.Length && char.IsWhiteSpace(text[index]);
+
+        /// <summary>UAX #9 L2, applied to whole runs: reverse by descending level.</summary>
+        private static void ReorderVisually(List<TextRun> runs, byte paragraphLevel)
+        {
+            if (runs.Count <= 1) return;
+
+            int maxLevel = 0;
+            int minOddLevel = byte.MaxValue;
+            foreach (var run in runs)
+            {
+                if (run.Level > maxLevel) maxLevel = run.Level;
+                int odd = run.Level | 1;
+                if (odd < minOddLevel) minOddLevel = odd;
+            }
+
+            for (int level = maxLevel; level >= minOddLevel; level--)
+            {
+                for (int i = 0; i < runs.Count;)
+                {
+                    if (runs[i].Level < level) { i++; continue; }
+                    int j = i;
+                    while (j < runs.Count && runs[j].Level >= level) j++;
+                    runs.Reverse(i, j - i);
+                    i = j;
+                }
+            }
+        }
+
+        // ----------------------------------------------------------- alignment
+
+        private static void Align(in TextLayoutSettings settings, TextLayoutResult result)
+        {
+            float box = settings.MaxWidth > 0f ? settings.MaxWidth : result.Width;
+
+            for (int l = 0; l < result.Lines.Count; l++)
+            {
+                var line = result.Lines[l];
+                float slack = box - line.Width;
+                float offset = settings.Alignment switch
+                {
+                    TextAlignment.Left => 0f,
+                    TextAlignment.Right => slack,
+                    TextAlignment.Center => slack * 0.5f,
+                    TextAlignment.Start => line.IsRightToLeft ? slack : 0f,
+                    TextAlignment.End => line.IsRightToLeft ? 0f : slack,
+                    // A justified line already fills the box; its last line falls
+                    // back to the paragraph's start edge.
+                    TextAlignment.Justified => line.IsParagraphEnd && line.IsRightToLeft ? slack : 0f,
+                    _ => 0f,
+                };
+                if (offset == 0f) continue;
+
+                for (int r = line.RunStart; r < line.RunStart + line.RunCount; r++)
+                {
+                    var run = result.Runs[r];
+                    run.X += offset;
+                    result.Runs[r] = run;
+                }
+            }
+        }
+
+        private static float LineHeight(FontData font, in TextLayoutSettings settings)
+        {
+            float scale = settings.FontSize / font.UnitsPerEm;
+            float spacing = settings.LineSpacing > 0f ? settings.LineSpacing : 1f;
+            return (font.Ascender - font.Descender + font.LineGap) * scale * spacing;
+        }
+
+        private static bool IsMandatoryBreakChar(string text, int index)
+        {
+            var cls = BreakData.GetLineClass(text[index]);
+            return cls == LineBreakClass.BK || cls == LineBreakClass.CR ||
+                   cls == LineBreakClass.LF || cls == LineBreakClass.NL;
+        }
+
+        public void Dispose()
+        {
+            _shaper?.Dispose();
+            GC.SuppressFinalize(this);
+        }
+    }
+}

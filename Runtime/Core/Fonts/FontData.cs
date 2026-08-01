@@ -21,7 +21,24 @@ namespace HappyText
         /// <summary>Design units per em (typically 1000 or 2048).</summary>
         public uint UnitsPerEm { get; private set; }
 
+        /// <summary>Horizontal font metrics in design units (ascender is positive, descender negative).</summary>
+        public int Ascender { get; private set; }
+
+        public int Descender { get; private set; }
+
+        public int LineGap { get; private set; }
+
+        /// <summary>
+        /// Bumped whenever the outlines change (variation settings), so
+        /// rasterized-glyph caches can tell one instance of a variable font
+        /// from another.
+        /// </summary>
+        public int Generation { get; private set; }
+
         public bool IsValid => Font != IntPtr.Zero;
+
+        /// <summary>True if the font carries an OpenType variations table.</summary>
+        public bool IsVariable => Face != IntPtr.Zero && HarfBuzzApi.hb_ot_var_has_data(Face) != 0;
 
         public static FontData Load(byte[] fontBytes, uint faceIndex = 0)
         {
@@ -37,8 +54,89 @@ namespace HappyText
             data.Face = HarfBuzzApi.hb_face_create(data.Blob, faceIndex);
             data.Font = HarfBuzzApi.hb_font_create(data.Face);
             data.UnitsPerEm = HarfBuzzApi.hb_face_get_upem(data.Face);
+            data.ReadMetrics();
             return data;
         }
+
+        private void ReadMetrics()
+        {
+            if (HarfBuzzApi.hb_font_get_h_extents(Font, out var extents) != 0)
+            {
+                Ascender = extents.Ascender;
+                Descender = extents.Descender;
+                LineGap = extents.LineGap;
+            }
+            else
+            {
+                // Fonts without hhea/OS2 extents still need a sane line box.
+                Ascender = (int)(UnitsPerEm * 0.8f);
+                Descender = -(int)(UnitsPerEm * 0.2f);
+                LineGap = 0;
+            }
+        }
+
+        /// <summary>True if the font has a glyph for this codepoint.</summary>
+        public bool HasGlyph(int codepoint) =>
+            IsValid && HarfBuzzApi.hb_font_get_nominal_glyph(Font, (uint)codepoint, out uint glyph) != 0
+            && glyph != 0;
+
+        /// <summary>The variation axes this font exposes (empty for static fonts).</summary>
+        public FontAxis[] GetVariationAxes()
+        {
+            if (!IsVariable) return System.Array.Empty<FontAxis>();
+            unsafe
+            {
+                // The axis count is an in/out parameter: it has to say how much
+                // room the array has, so query the real count first.
+                uint count = HarfBuzzApi.hb_ot_var_get_axis_count(Face);
+                if (count == 0) return System.Array.Empty<FontAxis>();
+
+                var infos = stackalloc HBVarAxisInfo[(int)count];
+                HarfBuzzApi.hb_ot_var_get_axis_infos(Face, 0, ref count, infos);
+                var axes = new FontAxis[count];
+                for (int i = 0; i < count; i++)
+                {
+                    axes[i] = new FontAxis(TagToString(infos[i].Tag),
+                        infos[i].MinValue, infos[i].DefaultValue, infos[i].MaxValue);
+                }
+                return axes;
+            }
+        }
+
+        /// <summary>
+        /// Applies variation axis settings (e.g. <c>wght</c> 700, <c>wdth</c> 87.5).
+        /// Outlines, advances and cached metrics all change, so this bumps
+        /// <see cref="Generation"/> and drops the ink-bounds cache.
+        /// </summary>
+        public void SetVariations(params FontVariation[] variations)
+        {
+            if (!IsValid) return;
+            unsafe
+            {
+                int count = variations?.Length ?? 0;
+                var native = stackalloc HBVariation[count > 0 ? count : 1];
+                for (int i = 0; i < count; i++)
+                    native[i] = new HBVariation { Tag = StringToTag(variations[i].Tag), Value = variations[i].Value };
+                HarfBuzzApi.hb_font_set_variations(Font, native, (uint)count);
+            }
+            _inkBounds?.Clear();
+            ReadMetrics();
+            Generation++;
+        }
+
+        private static uint StringToTag(string tag)
+        {
+            uint value = 0;
+            for (int i = 0; i < 4; i++)
+                value = (value << 8) | (uint)(byte)(i < tag.Length ? tag[i] : ' ');
+            return value;
+        }
+
+        private static string TagToString(uint tag) => new string(new[]
+        {
+            (char)((tag >> 24) & 0xFF), (char)((tag >> 16) & 0xFF),
+            (char)((tag >> 8) & 0xFF), (char)(tag & 0xFF),
+        });
 
         private Dictionary<uint, (Vector2 min, Vector2 max, bool hasInk)> _inkBounds;
         private static readonly GlyphOutline s_boundsScratch = new GlyphOutline();

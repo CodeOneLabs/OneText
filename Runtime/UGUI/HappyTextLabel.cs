@@ -6,56 +6,115 @@ using UnityEngine.UI;
 namespace HappyText.UGUI
 {
     /// <summary>
-    /// SDF-rendered shaped text inside a uGUI canvas — the first real
-    /// HappyText renderer. Single line, single font for M2; layout and
-    /// fallback land in M3/M4.
+    /// SDF-rendered shaped text inside a uGUI canvas: full layout (wrapping,
+    /// alignment, mixed direction, font fallback) on top of the seam-free
+    /// cluster rasterizer. Implements <see cref="ILayoutElement"/>, so layout
+    /// groups and <c>ContentSizeFitter</c> work the way they do for any other
+    /// graphic.
     /// </summary>
     [AddComponentMenu("HappyText/HappyText Label")]
-    public sealed class HappyTextLabel : MaskableGraphic
+    public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement
     {
         [Tooltip("Font file bytes (rename .ttf to .ttf.bytes to import as TextAsset).")]
         [SerializeField] private TextAsset _fontAsset;
+
+        [Tooltip("Fonts consulted, in order, for characters the main font lacks.")]
+        [SerializeField] private List<TextAsset> _fallbackFonts = new List<TextAsset>();
 
         [TextArea]
         [SerializeField] private string _text = "مرحبا بالعالم";
 
         [SerializeField] private float _fontSize = 64f;
+        [SerializeField] private TextAlignment _alignment = TextAlignment.Start;
+        [SerializeField] private VerticalAlignment _verticalAlignment = VerticalAlignment.Middle;
+        [SerializeField] private TextWrap _wrap = TextWrap.Wrap;
+        [SerializeField] private TextOverflow _overflow = TextOverflow.Overflow;
+        [SerializeField] private float _lineSpacing = 1f;
 
         private FontData _font;
         private byte[] _fontBytesOverride;
-        private Shaper _shaper;
+        private byte[][] _fallbackBytesOverride;
+        private FontStack _fonts;
+        private TextLayoutEngine _engine;
         private GlyphAtlas _atlas;
         private Material _sdfMaterial;
-        private readonly List<ShapedGlyph> _glyphs = new List<ShapedGlyph>();
-        private readonly List<BidiRuns.Run> _runs = new List<BidiRuns.Run>();
+        private readonly List<FontVariation> _variations = new List<FontVariation>();
+        private readonly TextLayoutResult _layout = new TextLayoutResult();
+        private readonly TextLayoutResult _measure = new TextLayoutResult();
 
         public string Text
         {
             get => _text;
-            set { _text = value; SetVerticesDirty(); }
+            set { _text = value; SetVerticesDirty(); SetLayoutDirty(); }
         }
 
         public float FontSize
         {
             get => _fontSize;
-            set { _fontSize = value; SetVerticesDirty(); }
+            set { _fontSize = value; SetVerticesDirty(); SetLayoutDirty(); }
         }
 
-        /// <summary>Set the font from raw TTF/OTF bytes (overrides the TextAsset).</summary>
-        public void SetFont(byte[] fontBytes)
+        public TextAlignment Alignment
+        {
+            get => _alignment;
+            set { _alignment = value; SetVerticesDirty(); }
+        }
+
+        public VerticalAlignment VerticalAlignment
+        {
+            get => _verticalAlignment;
+            set { _verticalAlignment = value; SetVerticesDirty(); }
+        }
+
+        public TextWrap Wrap
+        {
+            get => _wrap;
+            set { _wrap = value; SetVerticesDirty(); SetLayoutDirty(); }
+        }
+
+        public TextOverflow Overflow
+        {
+            get => _overflow;
+            set { _overflow = value; SetVerticesDirty(); }
+        }
+
+        public float LineSpacing
+        {
+            get => _lineSpacing;
+            set { _lineSpacing = value; SetVerticesDirty(); SetLayoutDirty(); }
+        }
+
+        /// <summary>The most recent layout — lines, runs and glyph positions.</summary>
+        public TextLayoutResult LayoutResult => _layout;
+
+        /// <summary>Set the main font from raw TTF/OTF bytes (overrides the TextAsset).</summary>
+        public void SetFont(byte[] fontBytes, params byte[][] fallbackBytes)
         {
             _fontBytesOverride = fontBytes;
-            _font?.Dispose();
-            _font = null;
+            _fallbackBytesOverride = fallbackBytes != null && fallbackBytes.Length > 0 ? fallbackBytes : null;
+            ReleaseFonts();
             SetVerticesDirty();
+            SetLayoutDirty();
+        }
+
+        /// <summary>
+        /// Sets variable-font axis values on the main font, e.g.
+        /// <c>SetVariations(new FontVariation("wght", 700f))</c>.
+        /// </summary>
+        public void SetVariations(params FontVariation[] variations)
+        {
+            _variations.Clear();
+            if (variations != null) _variations.AddRange(variations);
+            if (_font != null && _font.IsValid) _font.SetVariations(variations);
+            SetVerticesDirty();
+            SetLayoutDirty();
         }
 
         protected override void OnDestroy()
         {
-            _font?.Dispose();
-            _font = null;
-            _shaper?.Dispose();
-            _shaper = null;
+            ReleaseFonts();
+            _engine?.Dispose();
+            _engine = null;
             _atlas?.Dispose();
             _atlas = null;
             if (_sdfMaterial != null)
@@ -63,15 +122,37 @@ namespace HappyText.UGUI
             base.OnDestroy();
         }
 
+        private void ReleaseFonts()
+        {
+            _fonts?.Dispose();
+            _fonts = null;
+            _font = null;
+        }
+
         private bool EnsureNativeState()
         {
-            if (_font == null || !_font.IsValid)
+            if (_fonts == null || _fonts.Primary == null || !_fonts.Primary.IsValid)
             {
                 byte[] bytes = _fontBytesOverride ?? (_fontAsset != null ? _fontAsset.bytes : null);
                 if (bytes == null) return false;
+
+                _fonts = new FontStack(ownsFonts: true);
                 _font = FontData.Load(bytes);
+                if (_variations.Count > 0) _font.SetVariations(_variations.ToArray());
+                _fonts.Add(_font);
+
+                if (_fallbackBytesOverride != null)
+                {
+                    foreach (var fallback in _fallbackBytesOverride)
+                        if (fallback != null) _fonts.Add(FontData.Load(fallback));
+                }
+                else
+                {
+                    foreach (var asset in _fallbackFonts)
+                        if (asset != null) _fonts.Add(FontData.Load(asset.bytes));
+                }
             }
-            _shaper ??= new Shaper();
+            _engine ??= new TextLayoutEngine();
             _atlas ??= new GlyphAtlas();
 
             if (_sdfMaterial == null)
@@ -97,8 +178,22 @@ namespace HappyText.UGUI
                     AdditionalCanvasShaderChannels.TexCoord2 |
                     AdditionalCanvasShaderChannels.TexCoord3;
             }
-            return _font.IsValid;
+            return _fonts.Primary.IsValid;
         }
+
+        private TextLayoutSettings BuildSettings(float maxWidth, float maxHeight) =>
+            new TextLayoutSettings
+            {
+                Fonts = _fonts,
+                FontSize = _fontSize,
+                MaxWidth = maxWidth,
+                MaxHeight = maxHeight,
+                Alignment = _alignment,
+                Wrap = _wrap,
+                Overflow = _overflow,
+                LineSpacing = _lineSpacing,
+                BaseDirection = BidiAlgorithm.AutoDirection,
+            };
 
         private static readonly Vector3 s_Normal = new Vector3(0f, 0f, -1f);
         private static readonly Vector4 s_Tangent = new Vector4(1f, 0f, 0f, -1f);
@@ -111,35 +206,44 @@ namespace HappyText.UGUI
             vh.Clear();
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
-            float scale = _fontSize / _font.UnitsPerEm;
-            int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
-            float unitsPerTilePixel = _font.UnitsPerEm / (float)ppem;
-            // A cluster's merged tile must fit the atlas; cap its ink width.
-            float maxClusterUnits = 1000f * unitsPerTilePixel;
-            // Glyphs whose tiles could visually interact must share a cluster.
-            float mergeGapUnits = 2f * GlyphRasterizer.Padding * unitsPerTilePixel;
-
             var rect = GetPixelAdjustedRect();
-            float penX = rect.xMin;
-            float baseline = rect.center.y;
-            var c = (Color32)color;
+            float maxWidth = _wrap == TextWrap.Wrap ? rect.width : 0f;
+            float maxHeight = _overflow == TextOverflow.Overflow ? 0f : rect.height;
+            _engine.Layout(_text, BuildSettings(maxWidth, maxHeight), _layout);
 
-            // BiDi-split into visual runs, shape each with its resolved
-            // direction, then bake each cluster of ink-overlapping glyphs as
-            // ONE merged SDF tile — joints between connected glyphs live in
-            // the field interior, so there is no boundary left to seam.
-            BidiRuns.GetVisualRuns(_text, BidiAlgorithm.AutoDirection, _runs);
-            foreach (var run in _runs)
+            // Layout space grows downward from the block's top edge; uGUI's
+            // grows upward from the rect's bottom.
+            float top = rect.yMax - _verticalAlignment switch
             {
-                _glyphs.Clear();
-                _shaper.Shape(_font, _text, run.Start, run.Length,
-                    run.IsRightToLeft ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
-                    _glyphs);
+                VerticalAlignment.Top => 0f,
+                VerticalAlignment.Middle => (rect.height - _layout.Height) * 0.5f,
+                _ => rect.height - _layout.Height,
+            };
 
-                GlyphClusters.Split(_font, _glyphs, _clusters, _positioned, maxClusterUnits, mergeGapUnits);
+            int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
+            var color32 = (Color32)color;
+
+            foreach (var run in _layout.Runs)
+            {
+                var font = run.Font;
+                float scale = _fontSize / font.UnitsPerEm;
+                float unitsPerTilePixel = font.UnitsPerEm / (float)ppem;
+                // A cluster's merged tile must fit the atlas; cap its ink width.
+                float maxClusterUnits = 1000f * unitsPerTilePixel;
+                // Glyphs whose tiles could visually interact must share a cluster.
+                float mergeGapUnits = 2f * GlyphRasterizer.Padding * unitsPerTilePixel;
+
+                float penX = rect.xMin + run.X;
+                float baseline = top - run.Baseline;
+
+                // Each cluster of ink-overlapping glyphs bakes as ONE merged SDF,
+                // so joints between connected glyphs live in the field's interior —
+                // there is no boundary left to seam.
+                GlyphClusters.Split(font, _layout.Glyphs, run.GlyphStart, run.GlyphCount,
+                    _clusters, _positioned, maxClusterUnits, mergeGapUnits);
                 foreach (var cluster in _clusters)
                 {
-                    var loc = _atlas.GetOrAddCluster(_font, _fontSize,
+                    var loc = _atlas.GetOrAddCluster(font, _fontSize,
                         _positioned, cluster.Start, cluster.Count, cluster.Hash);
                     if (!loc.HasPixels) continue;
 
@@ -147,17 +251,51 @@ namespace HappyText.UGUI
                     float y = baseline + loc.OriginUnits.y * scale;
                     EmitQuad(vh, x, y,
                         loc.SizeUnits.x * scale, loc.SizeUnits.y * scale,
-                        loc.UvRect, loc.Layer, c);
+                        loc.UvRect, loc.Layer, color32);
                 }
-
-                int runAdvance = 0;
-                foreach (var glyph in _glyphs)
-                    runAdvance += glyph.XAdvance;
-                penX += runAdvance * scale;
             }
 
             _atlas.Flush();
         }
+
+        // ------------------------------------------------------------ ILayoutElement
+
+        public void CalculateLayoutInputHorizontal() { }
+
+        public void CalculateLayoutInputVertical() { }
+
+        public float minWidth => 0f;
+
+        public float minHeight => 0f;
+
+        public float preferredWidth
+        {
+            get
+            {
+                if (!EnsureNativeState()) return 0f;
+                var settings = BuildSettings(0f, 0f);
+                settings.Wrap = TextWrap.NoWrap;
+                _engine.Layout(_text, settings, _measure);
+                return _measure.Width;
+            }
+        }
+
+        public float preferredHeight
+        {
+            get
+            {
+                if (!EnsureNativeState()) return 0f;
+                float width = _wrap == TextWrap.Wrap ? rectTransform.rect.width : 0f;
+                _engine.Layout(_text, BuildSettings(width, 0f), _measure);
+                return _measure.Height;
+            }
+        }
+
+        public float flexibleWidth => -1f;
+
+        public float flexibleHeight => -1f;
+
+        public int layoutPriority => 0;
 
         private static void EmitQuad(VertexHelper vh, float x, float y, float w, float h,
             Rect uv, int layer, Color32 c)
