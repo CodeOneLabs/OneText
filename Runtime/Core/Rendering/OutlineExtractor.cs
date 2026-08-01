@@ -59,12 +59,19 @@ namespace HappyText
         /// Deviation a flattened curve may show from the true Bézier, in pixels
         /// at the density it will be rasterized.
         ///
-        /// Measured against the old fixed subdivision (8 segments per curve
-        /// regardless of size), 0.05 px leaves 250 of 480,000 rendered pixels
-        /// differing by more than 8 of 255 levels, while cutting the time a
-        /// chat-stream frame spends rasterizing roughly in half. Loosening it to
-        /// 0.1 px is another ~15% faster and multiplies those differences by
-        /// eight, which is the wrong side of the trade for text.
+        /// The field stores 8 pixels of distance in 8 bits, so one level is
+        /// 8/255 px and this tolerance is about 1.6 of them — chosen against
+        /// the quantization step rather than tuned by eye. Measured against as
+        /// dense a flattening as the extractor will produce, glyphs come out
+        /// within 3 levels at worst and about 1 on average, for TrueType's
+        /// quadratics and CFF's cubics alike (`OutlineFormatTests`).
+        ///
+        /// It replaced a fixed 8 segments per curve regardless of size, and
+        /// halved what a chat-stream frame spends rasterizing. Where the two
+        /// disagree by up to 24 levels, this is the one that is right: the
+        /// fixed subdivision was the approximation. Loosening to 0.1 px is
+        /// another ~15% faster and lands past 3 levels, which is the wrong
+        /// side of the trade for text.
         /// </summary>
         public static float FlatnessPixels
         {

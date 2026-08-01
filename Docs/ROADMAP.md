@@ -112,15 +112,20 @@ the change that caused them, and none of them is a day's work.
    that requests more than fits, twice, asserting every glyph still resolves
    afterwards and nothing is lost permanently.
 
-3. **CFF/PostScript outlines, overlapping subpaths, counters.** UniText fixed
-   distorted `.otf` curves (2.2.7), artifacts on overlapping or
-   self-intersecting contours (2.2.11) and on glyphs with holes (2.0.12). Our
-   test fonts are both TrueType, so the CFF path — a different hb-draw code
-   path, cubics instead of quadratics — has never been rendered in a test. It
-   needs an OFL `.otf` vendored next to the others and the SDF tests extended
-   to cover it, plus a glyph with overlapping contours and one with a counter.
-   This is the most urgent of the four: the flattening tolerance changed
-   recently, and cubic flattening is the half of it nothing exercises.
+3. ~~**CFF/PostScript outlines, overlapping subpaths, counters.**~~ **Done.**
+   UniText fixed distorted `.otf` curves (2.2.7), artifacts on overlapping or
+   self-intersecting contours (2.2.11) and on glyphs with holes (2.0.12), and
+   both our test fonts were TrueType — so the cubic half of the flattening had
+   never been rendered by a test, right after the tolerance changed.
+   `Tests/Fonts/CffShapes.otf` is authored for it rather than vendored, so
+   there is no third-party licence in the test data: a counter, two
+   overlapping contours and a long shallow S-curve, built by the script beside
+   it. `OutlineFormatTests` covers all three failures plus culling parity on
+   CFF, and answers the open question about the tolerance — against the
+   densest flattening the extractor will produce, glyphs land within **3 of
+   255 levels at worst and about 1 on average**, quadratics and cubics alike.
+   Where that disagreed with the old fixed 8-segment subdivision by up to 24
+   levels, the fixed subdivision was the one that was wrong.
 
 4. **uGUI 2.6+ `ILayoutElement`.** UniText 2.8.1: the interface gained
    max-size members on newer Unity 6 editors and the package stopped
