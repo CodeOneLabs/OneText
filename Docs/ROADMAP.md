@@ -213,6 +213,56 @@ Inline sprites (`<sprite>` from a sprite-sheet asset) share the RGBA array
 and the same quad path — for the game icons in dialogue that are the other
 half of what people use TMP sprite assets for.
 
+Two pieces of infrastructure land in this milestone because animation (M9)
+needs them and only the engine can provide them. First, **cluster-aware
+reveal**: the typewriter primitive is `maxVisibleGraphemes`, not
+`maxVisibleCharacters`, because in shaped text "one character at a time" is
+not a thing — an Arabic ligature is two characters in one glyph, a Hangul
+syllable is three, and revealing half of either is nonsense. The engine owns
+the logical-index ↔ grapheme-cluster ↔ glyph-quad mapping, so the engine
+must expose it. Second, a **per-glyph vertex modifier hook** — a post-layout
+pass that may translate, rotate, scale and tint each cluster's quads without
+triggering re-layout, plus per-cluster reveal events. That mapping and that
+hook are exactly what animation layers on TMP always had to reconstruct from
+the outside, and could not once ligatures entered the picture.
+
+## M9 — Tag-driven text animation
+
+The all-in-one bet, made explicit: juicy text ships in the box. In the TMP
+world a dialogue box that types, shakes and fades is the engine plus a paid
+animation asset stacked on top, each maintaining its own model of "which
+character is where"; the commercial alternative sells editing as a separate
+module. HappyText's position is that rich text, emoji, animation and input
+are one product — every feature, free, in one package.
+
+This is a milestone rather than a product because M8 already built the hard
+parts — the tag parser, run splitting, the cluster mapping, the vertex hook.
+What lands here:
+
+- **Effect tags** riding the same markup pipeline as style tags: wave,
+  shake, bounce, fade, wobble, rainbow and friends, with parameters
+  (`<wave amp=2 freq=1.5>`), plus appearance/disappearance effects that key
+  off reveal progress rather than wall time. Tag names and API are our own —
+  the clean-room naming rule applies to animation assets too.
+- **Cluster-aware by construction.** Effects animate grapheme clusters, so a
+  shaking Arabic word shakes as joined letters, a wave through Hangul moves
+  syllables, and RTL reveal can choose logical or visual order. This is the
+  part no TMP-based animator can do, and it demos in one line.
+- **A Burst post-layout pass.** Animation writes vertex positions and colors
+  in place every frame; it never re-runs shaping or layout and never
+  allocates. Text that is merely animating must cost vertex-write time, not
+  rebuild time — the benchmark harness gets a scenario for exactly this.
+- **Typewriter, complete**: per-cluster reveal with easing, per-reveal
+  events (the sound-effect/portrait hooks dialogue systems need), pause and
+  speed tags, and reveal that composes correctly with ruby (annotations
+  appear with their base, and are excluded from indices — same rule as
+  M14).
+- **Custom effects as a first-class API**: an effect is a small struct
+  evaluated per cluster per frame (time, index, reveal progress in, transform
+  and color out), registerable from user code and shareable as assets — the
+  extension point for the community and for dialogue-system integrations
+  (Naninovel, Pixel Crushers-style adapters).
+
 ## Font subsetting
 
 Compression got a 55 MB Korean face down to 12 MB in the build (brotli, 21.6 %
@@ -249,7 +299,7 @@ gave up. It is the right answer for a fixed-charset game and the wrong one for
 a chat window — which is the same line the benchmarks already draw between us
 and a prebaked atlas.
 
-## M9 — Asian typography
+## M10 — Asian typography
 
 The milestone that answers the loudest complaints from the Korean, Japanese
 and Chinese communities — and the one where we pass both TMP and the
@@ -284,7 +334,7 @@ are strongest on.
    the gap between "ships Thai shaping" and "ships Thai", which almost
    everyone else leaves quietly open.
 
-## M10 — Text editing that survives an IME
+## M11 — Text editing that survives an IME
 
 The input field exists (M5); this milestone makes it correct where every
 Unity input field is famously wrong: composition. The Korean bug reports
@@ -302,7 +352,7 @@ caret logic at all. Bidi carets (we already hit-test in visual order) plus a
 working IME make the input field the flagship of the free tier — which is to
 say, of the whole project.
 
-## M11 — WebGL, and the demo that markets the project
+## M12 — WebGL, and the demo that markets the project
 
 HarfBuzz compiled to wasm with Emscripten, matched to the editor's toolchain
 per Unity version, trimmed with the tiny-build options since we only use
@@ -313,17 +363,19 @@ demo — Arabic and Hindi shaping correctly, a Korean input field composing
 correctly, emoji sequences rendering as single glyphs, next to a TMP
 comparison — is worth more than any README. WebGL text input needs the
 hidden-HTML-input technique (Unity's WebGL IME support is absent; the
-community plugin approach is well understood), which completes the M10 story
-in the one place it is hardest.
+community plugin approach is well understood), which completes the M11 story
+in the one place it is hardest. And the demo is where the animation module
+earns its keep: a shaking, typing Arabic dialogue line next to TMP's version
+is the whole pitch in one screenshot.
 
-## M12 — MSDF
+## M13 — MSDF
 
 Multi-channel distance fields preserve sharp corners, which is the one place
 our rendering is honestly behind. It changes the atlas format (RGB instead of
 R8) and the shader's coverage math, so it lands after the color-emoji work
 has already taught the atlas and shader to host a second format.
 
-## M13 — Ruby, then vertical text
+## M14 — Ruby, then vertical text
 
 **Ruby (furigana)** as a layout-engine feature, not a tag hack: an
 annotation run attached to a base run, sized and centered by the engine,
@@ -371,7 +423,7 @@ that; practice does. Standing commitments:
   on 2021.3 and Unity 6, and `Tests/Editor/PerformanceTests.cs` logs real
   numbers as `[perf]` lines on every run.
 - **A TMP migration guide and OpenUPM listing** land with M7 (the first
-  release outsiders can run), and the WebGL demo with M11.
+  release outsiders can run), and the WebGL demo with M12.
 - **The clean-room policy** (`CONTRIBUTING.md`) stays absolute: competitors
   are measured as built packages and read as public documentation, never as
   source.

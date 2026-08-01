@@ -34,7 +34,11 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 4. **Engine/UI separation** — the core (shaping, layout, atlas) has no uGUI
    dependency, so additional frontends (UI Toolkit, world-space text) are
    thin layers.
-5. **Free forever** — MIT licensed. All features. No Pro tier.
+5. **All-in-one** — rich text, emoji, text animation, input fields: in the
+   box, not spread across paid add-ons that each keep their own broken model
+   of where a character is.
+6. **Free forever** — MIT licensed. All features. No Pro tier, no paid
+   modules.
 
 ## Roadmap
 
@@ -48,12 +52,13 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
 | M7 | Platform natives: Windows/Linux/Android/iOS (WebGL comes later, with the demo) |
-| M8 | Rich text markup, style system, inline sprites & emoji (ZWJ sequences, flags, skin tones) |
-| M9 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese) |
-| M10 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |
-| M11 | WebGL (HarfBuzz to wasm) + playable browser demo |
-| M12 | MSDF rendering (sharp junction corners) |
-| M13 | Ruby (furigana), then vertical writing |
+| M8 | Rich text markup, style system, inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
+| M9 | Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
+| M10 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese) |
+| M11 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |
+| M12 | WebGL (HarfBuzz to wasm) + playable browser demo |
+| M13 | MSDF rendering (sharp junction corners) |
+| M14 | Ruby (furigana), then vertical writing |
 
 See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the reasoning and the measurements
 behind each of these.
