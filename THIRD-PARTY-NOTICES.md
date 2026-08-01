@@ -6,13 +6,20 @@ OpenType text shaping engine, including `harfbuzz-subset`. Licensed under the
 "Old MIT" license. https://github.com/harfbuzz/harfbuzz
 
 The binaries in `Runtime/Plugins/` are HarfBuzz 14.2.1 as built and packaged by
-the `HarfBuzzSharp.NativeAssets.*` NuGet packages (14.2.1.1), which are MIT
-licensed. The licence text is vendored at
-`Runtime/Plugins/macOS/HarfBuzzSharp-LICENSE.txt` and covers every platform's
-binary — they come from one build tree. `Docs/NATIVES.md` records the exact
-package and path each file came from, what was verified before committing it,
-and the two modifications made to the iOS device framework (thinned to arm64,
-and its `Info.plist` corrected from a simulator one).
+the `HarfBuzzSharp.NativeAssets.*` NuGet packages (14.2.1.1). Two notices are
+vendored at `Runtime/Plugins/`, and both cover every platform's binary — they
+come from one build tree:
+
+- `HarfBuzz-COPYING.txt`, HarfBuzz's own "Old MIT" licence and copyright
+  holders. The binaries are HarfBuzz, so this is the notice that has to travel
+  with them.
+- `HarfBuzzSharp-LICENSE.txt`, the MIT licence covering Microsoft's packaging.
+
+`Docs/NATIVES.md` records the exact package and path each file came from, what
+was verified before committing it, and the three modifications made on the way
+in for iOS: thinned to arm64, its `Info.plist` corrected from the simulator one
+Microsoft ships on the device framework, and device plus simulator repacked
+into a single `.xcframework`.
 
 ## FreeType
 

@@ -15,10 +15,11 @@ PluginImporter:
       enabled: 0
       settings: {}
     Editor:
-      enabled: 0
+      enabled: 1
       settings:
         CPU: ARM64
         DefaultValueInitialized: true
+        OS: Windows
     Win:
       enabled: 0
       settings:

@@ -9,21 +9,28 @@ namespace HappyText.Native
     /// </summary>
     internal static class HarfBuzzApi
     {
-#if UNITY_IOS && !UNITY_EDITOR
-        // `__Internal` would be the answer if iOS linked HarfBuzz statically
-        // into the player, and that is what this used to say — but the binary
-        // vendored for iOS is a dynamic *framework*, because the NuGet family
-        // the other platforms come from ships no static build. A dynamic
-        // library is resolved by name, and the name is the framework's binary.
-        // Getting this wrong still compiles; it fails at the first shaping
-        // call, on device only.
+        // The `lib` is part of the name, not a prefix the loader will supply.
+        //
+        // Two mistakes are baked into this one line, and both were made here.
+        // The first: `__Internal`, which names a library linked into the
+        // executable. The iOS binary in this package is a dynamic framework —
+        // the NuGet family the other platforms come from ships no static build
+        // — and a dynamic library is resolved by name like any other.
+        //
+        // The second: `HarfBuzzSharp`, on the theory that every loader tries
+        // `lib` + name + extension. POSIX does (il2cpp's Posix LibraryLoader
+        // walks prefix/suffix variations, which is why macOS, Linux and Android
+        // all worked). Windows does not: its ProbeForLibrary opens the name it
+        // was given and nothing else, so `HarfBuzzSharp` looks for
+        // `HarfBuzzSharp.dll` and never finds `libHarfBuzzSharp.dll`. That is a
+        // DllNotFoundException in the Windows editor and in both player
+        // scripting backends, on a package that compiled perfectly on macOS.
+        //
+        // Spelling the `lib` out satisfies every platform: Windows opens the
+        // file by that exact name, and POSIX finds `libHarfBuzzSharp.dylib` /
+        // `.so` through the same variation walk. It is also what SkiaSharp
+        // itself does, for exactly this reason.
         private const string Lib = "libHarfBuzzSharp";
-#else
-        // macOS/Windows/Linux/Android all resolve this through the loader's
-        // usual lib-prefix and extension probing: libHarfBuzzSharp.dylib,
-        // libHarfBuzzSharp.dll, libHarfBuzzSharp.so.
-        private const string Lib = "HarfBuzzSharp";
-#endif
         internal const int HB_MEMORY_MODE_READONLY = 1;
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

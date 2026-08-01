@@ -1,7 +1,7 @@
 # Roadmap
 
 Where the project stands and what comes next, with the measurements and the
-field research behind each decision. Milestones M0–M6 are done; the numbered
+field research behind each decision. Milestones M0–M7 are done; the numbered
 sections below are the plan from here.
 
 ## Where we are (2026-08-02)
@@ -11,7 +11,8 @@ the Unicode algorithms (M3 — UAX #9/#14/#29, all validated against the full
 UCD conformance suites), layout (M4 — wrapping, alignment, fallback, variable
 fonts), the uGUI components (M5 — label, input field, links, inspectors), and
 the atlas at scale (M6 — per-tile eviction, defragmentation, prewarm,
-configurable budget, partial upload).
+configurable budget, partial upload) and the platform natives (M7 — Windows,
+Linux, Android and iOS alongside macOS).
 
 Measured on an M-series Mac, 50 labels, Noto Sans 24px:
 
@@ -32,8 +33,8 @@ two live bugs among them — permanently-blanked glyphs after an atlas
 overflow, and an outline extractor whose callback state was shared between
 threads — are fixed.
 
-Known gaps, honestly: natives ship for macOS only, so nobody else can even
-try the package; no rich text, sprites or emoji; single-channel SDF rounds
+Known gaps, honestly: natives now ship for every platform but WebGL, though
+only macOS has actually been run; no rich text, sprites or emoji; single-channel SDF rounds
 sharp junction corners (MSDF is the cure); Thai and its neighbours shape
 correctly but wrap in the wrong places (dictionary line breaking is missing);
 and the input field has never been tested against a real IME.
@@ -208,10 +209,10 @@ reintroducing each bug and watching them go red.
 ## M7 — Platform natives (everything but WebGL) — **done**
 
 Prebuilt HarfBuzz natives for Windows (x64, x86, ARM64), Linux (x64), Android
-(arm64-v8a, armeabi-v7a, x86_64) and iOS (device and simulator), from the same
-MIT-licensed SkiaSharp NuGet family the macOS dylib came from — HarfBuzz
-14.2.1 everywhere, one build tree, so the platforms cannot drift apart in ways
-that only show up in one language. 23 MB committed.
+(arm64-v8a, armeabi-v7a, x86_64) and iOS (one `.xcframework` carrying device
+and simulator), from the same MIT-licensed SkiaSharp NuGet family the macOS
+dylib came from — HarfBuzz 14.2.1 everywhere, one build tree, so the platforms
+cannot drift apart in ways that only show up in one language. 26 MB committed.
 
 This was scheduled after rich text; it moved ahead of it because it is the
 adoption gate: a macOS-only package has an audience of approximately one,
@@ -232,33 +233,49 @@ Three things the field warned about, and what each turned into:
   platform loaded. All ten binaries export the same 31 `hb_subset_*` symbols,
   checked at vendor time; `HarfBuzzSubset.IsAvailable` asks the same question
   at runtime.
-- **CI on more than one host.** The matrix gains a Windows editor. A Linux
-  runner loads `libHarfBuzzSharp.so` and would never notice a missing Windows
-  DLL, so `NativesTests` checks the rest of the matrix statically instead:
-  every binary present, tagged for exactly its own platform and CPU, none
-  marked Any Platform. Every one of these files is called `libHarfBuzzSharp`,
-  and Unity refuses a build when two of the same name are enabled for one
-  platform — so a wrong platform mask is not a subtle failure, it is a broken
-  build for whoever installs the package.
+- **CI on more than one host.** The matrix gains a Windows editor, marked
+  `continue-on-error` — game-ci documents package testing as Linux-only, so a
+  job nobody has watched go green must not block a pull request. The static
+  half is what actually guards the matrix: `NativesTests` asserts every binary
+  is present, tagged for its own platform and CPU and editor OS, and **not**
+  enabled for any other platform. That last direction is the one that matters.
+  Every one of these files is called `libHarfBuzzSharp`, and Unity refuses a
+  build when two of the same name are enabled for one platform, so a wrong
+  mask is not a subtle failure — it is a broken build for whoever installs the
+  package.
 
-The one real surprise was iOS. The P/Invoke layer said `__Internal`, which is
-the name for a library linked into the executable — but the NuGet family ships
-iOS as a **dynamic framework** and no static build at all, so the name has to
-be the framework's. That mistake compiles fine and fails at the first shaping
-call, on device only. Two more iOS problems came in the box: Microsoft's
-*device* framework carries a *simulator* `Info.plist`
-(`CFBundleSupportedPlatforms: [iPhoneSimulator]`), which fails device install
-and App Store validation, and its binary carries a legacy x86_64 slice that
-the modern simulator framework beside it makes redundant. Both are corrected
-on the way in, and `Docs/NATIVES.md` records exactly what was changed and why —
-a vendored binary that differs from upstream has to say so.
+Two mistakes were made in one line of P/Invoke, and both are worth recording
+because both compile perfectly and fail on exactly one platform.
+
+The first was `__Internal` for iOS, which names a library linked into the
+executable — but this NuGet family ships iOS as a **dynamic framework** and no
+static build at all, so the name has to be the framework's. The second was the
+fix for it: `HarfBuzzSharp`, on the assumption that every loader tries
+`lib` + name + extension. POSIX does, which is why macOS, Linux and Android
+were fine and the macOS suite stayed green. Windows does not — il2cpp's
+`ProbeForLibrary` opens the name it is given and nothing else, so
+`HarfBuzzSharp` looks for `HarfBuzzSharp.dll` and never finds
+`libHarfBuzzSharp.dll`. The answer is to spell the `lib` out everywhere, which
+is what SkiaSharp does, for this reason.
+
+iOS brought two more problems in the box. Microsoft's *device* framework
+carries a *simulator* `Info.plist` (`CFBundleSupportedPlatforms:
+[iPhoneSimulator]`), which fails device install and App Store validation, and
+its binary carries a legacy x86_64 slice the modern simulator framework beside
+it makes redundant. And shipping device and simulator as two plugins is the
+same-name collision above, because the plugin importer has no device/simulator
+switch — so they are repacked into one `.xcframework`, which is the format
+Apple made for that question. `Docs/NATIVES.md` records every modification: a
+vendored binary that differs from upstream has to say so.
 
 **Not verified, and worth saying plainly:** only macOS has actually run. The
-other nine binaries are checked for the things that can be checked without the
-platform — presence, architecture, exported symbols, alignment, import
-settings — and no further. iOS in particular ships an embedded dynamic
-framework whose Xcode integration nobody has built yet. Reports welcome; that
-is the point of shipping it.
+other binaries are checked for what can be checked without the platform —
+presence, architecture, exported symbols, alignment, import settings — and no
+further. Untested in particular: every non-macOS build; the Windows ARM64 rows
+against 2021.3, where `CPU: ARM64` is a newer concept than the editor; and the
+iOS xcframework's Xcode integration, which has the most moving parts. CI has
+never run at all, because the repository has no remote yet. Reports welcome;
+that is the point of shipping it.
 
 ## M8 — Rich text, sprites, emoji
 

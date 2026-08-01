@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 0f5eabc072a134aa5a81648b185e6c92
+guid: 7cb0b9276c5af442a8a76ecacb0ee485
 PluginImporter:
   externalObjects: {}
   serializedVersion: 3
@@ -23,7 +23,6 @@ PluginImporter:
       settings:
         AddToEmbeddedBinaries: true
         CPU: AnyCPU
-        SDK: SimulatorSDK
   userData: 
   assetBundleName: 
   assetBundleVariant: 

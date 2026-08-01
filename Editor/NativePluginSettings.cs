@@ -46,13 +46,19 @@ namespace HappyText.Editor
             new Target("macOS/libHarfBuzzSharp.dylib", "StandaloneOSX", "AnyCPU", "OSX"),
             new Target("Windows/x86_64/libHarfBuzzSharp.dll", "StandaloneWindows64", "x86_64", "Windows"),
             new Target("Windows/x86/libHarfBuzzSharp.dll", "StandaloneWindows", "x86", null),
-            new Target("Windows/ARM64/libHarfBuzzSharp.dll", "StandaloneWindows64", "ARM64", null),
+            // Editor too, with a CPU of its own: on Windows-on-ARM this is the
+            // one the editor can load, and the CPU field is what keeps it from
+            // colliding with the x86_64 build beside it.
+            new Target("Windows/ARM64/libHarfBuzzSharp.dll", "StandaloneWindows64", "ARM64", "Windows"),
             new Target("Linux/x86_64/libHarfBuzzSharp.so", "StandaloneLinux64", "x86_64", "Linux"),
             new Target("Android/arm64-v8a/libHarfBuzzSharp.so", "Android", "ARM64", null),
             new Target("Android/armeabi-v7a/libHarfBuzzSharp.so", "Android", "ARMv7", null),
             new Target("Android/x86_64/libHarfBuzzSharp.so", "Android", "X86_64", null),
-            new Target("iOS/libHarfBuzzSharp.framework", "iOS", "AnyCPU", null),
-            new Target("iOS/Simulator/libHarfBuzzSharp.framework", "iOS", "AnyCPU", null),
+            // One plugin for iOS, not two. Device and simulator binaries have
+            // the same name, and the plugin importer has no device/simulator
+            // switch to keep them apart — an .xcframework is the format that
+            // carries both and lets Xcode pick, which is why Apple invented it.
+            new Target("iOS/libHarfBuzzSharp.xcframework", "iOS", "AnyCPU", null),
         };
 
         [MenuItem("Tools/HappyText/Apply Native Plugin Settings")]
@@ -98,10 +104,6 @@ namespace HappyText.Editor
                     // A dynamic framework has to be embedded and signed, or it
                     // is present in the Xcode project and absent from the app.
                     importer.SetPlatformData(BuildTarget.iOS, "AddToEmbeddedBinaries", "true");
-                    // Device and simulator ship the same framework name, so the
-                    // SDK is the only thing keeping them apart.
-                    importer.SetPlatformData(BuildTarget.iOS, "SDK",
-                        target.Path.Contains("Simulator") ? "SimulatorSDK" : "DeviceSDK");
                 }
 
                 importer.SaveAndReimport();

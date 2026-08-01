@@ -19,25 +19,26 @@ namespace HappyText.Tests
     {
         private const string PluginRoot = "Packages/com.happytext.core/Runtime/Plugins";
 
-        private static readonly (string path, string platform, string cpu)[] Expected =
+        // Path, the one BuildTarget it may be enabled for, its CPU tag, and the
+        // editor OS it serves (null = player only).
+        private static readonly (string path, BuildTarget target, string cpu, string editorOs)[] Expected =
         {
-            ("macOS/libHarfBuzzSharp.dylib", "OSXUniversal", "AnyCPU"),
-            ("Windows/x86_64/libHarfBuzzSharp.dll", "Win64", "x86_64"),
-            ("Windows/x86/libHarfBuzzSharp.dll", "Win", "x86"),
-            ("Windows/ARM64/libHarfBuzzSharp.dll", "Win64", "ARM64"),
-            ("Linux/x86_64/libHarfBuzzSharp.so", "Linux64", "x86_64"),
-            ("Android/arm64-v8a/libHarfBuzzSharp.so", "Android", "ARM64"),
-            ("Android/armeabi-v7a/libHarfBuzzSharp.so", "Android", "ARMv7"),
-            ("Android/x86_64/libHarfBuzzSharp.so", "Android", "X86_64"),
-            ("iOS/libHarfBuzzSharp.framework", "iOS", "AnyCPU"),
-            ("iOS/Simulator/libHarfBuzzSharp.framework", "iOS", "AnyCPU"),
+            ("macOS/libHarfBuzzSharp.dylib", BuildTarget.StandaloneOSX, "AnyCPU", "OSX"),
+            ("Windows/x86_64/libHarfBuzzSharp.dll", BuildTarget.StandaloneWindows64, "x86_64", "Windows"),
+            ("Windows/x86/libHarfBuzzSharp.dll", BuildTarget.StandaloneWindows, "x86", null),
+            ("Windows/ARM64/libHarfBuzzSharp.dll", BuildTarget.StandaloneWindows64, "ARM64", "Windows"),
+            ("Linux/x86_64/libHarfBuzzSharp.so", BuildTarget.StandaloneLinux64, "x86_64", "Linux"),
+            ("Android/arm64-v8a/libHarfBuzzSharp.so", BuildTarget.Android, "ARM64", null),
+            ("Android/armeabi-v7a/libHarfBuzzSharp.so", BuildTarget.Android, "ARMv7", null),
+            ("Android/x86_64/libHarfBuzzSharp.so", BuildTarget.Android, "X86_64", null),
+            ("iOS/libHarfBuzzSharp.xcframework", BuildTarget.iOS, "AnyCPU", null),
         };
 
         [Test]
         public void EveryPlatformHasABinary()
         {
             var missing = new List<string>();
-            foreach (var (path, _, _) in Expected)
+            foreach (var (path, _, _, _) in Expected)
             {
                 string full = Path.GetFullPath($"{PluginRoot}/{path}");
                 if (!File.Exists(full) && !Directory.Exists(full)) missing.Add(path);
@@ -52,7 +53,11 @@ namespace HappyText.Tests
         {
             // Every one of these files is called libHarfBuzzSharp. Two enabled
             // for one platform is a build error; one enabled for none is silent.
-            foreach (var (path, platform, cpu) in Expected)
+            // So this asserts both directions — enabled where it belongs, and
+            // enabled nowhere else. Only the second half catches the failure
+            // that actually happens, which is a binary quietly inheriting a
+            // platform it has no business being on.
+            foreach (var (path, target, cpu, editorOs) in Expected)
             {
                 string assetPath = $"{PluginRoot}/{path}";
                 var importer = AssetImporter.GetAtPath(assetPath) as PluginImporter;
@@ -62,18 +67,31 @@ namespace HappyText.Tests
                 Assert.IsFalse(importer.GetCompatibleWithAnyPlatform(),
                     $"{path} is marked Any Platform; it collides with every other libHarfBuzzSharp");
 
-                if (System.Enum.TryParse<BuildTarget>(
-                        platform == "Win64" ? "StandaloneWindows64" :
-                        platform == "Win" ? "StandaloneWindows" :
-                        platform == "Linux64" ? "StandaloneLinux64" :
-                        platform == "OSXUniversal" ? "StandaloneOSX" : platform,
-                        out var target))
+                Assert.IsTrue(importer.GetCompatibleWithPlatform(target),
+                    $"{path} is not enabled for {target}");
+                Assert.AreEqual(cpu, importer.GetPlatformData(target, "CPU"),
+                    $"{path} is tagged for the wrong CPU — Unity would ship it to the wrong ABI");
+
+                foreach (var other in (BuildTarget[])System.Enum.GetValues(typeof(BuildTarget)))
                 {
-                    Assert.IsTrue(importer.GetCompatibleWithPlatform(target),
-                        $"{path} is not enabled for {target}");
-                    Assert.AreEqual(cpu, importer.GetPlatformData(target, "CPU"),
-                        $"{path} is tagged for the wrong CPU — Unity would ship it to the wrong ABI");
+                    if (other == target || (int)other < 0) continue;
+                    bool enabled;
+                    try { enabled = importer.GetCompatibleWithPlatform(other); }
+                    catch (System.ArgumentException) { continue; } // platform module not installed
+                    Assert.IsFalse(enabled,
+                        $"{path} is also enabled for {other} — two binaries of the same name on one " +
+                        "platform is a build Unity refuses");
                 }
+
+                // The editor loads a native plugin for the machine it runs on,
+                // and picks by OS and CPU. Get either wrong and two plugins
+                // claim the same host, or none does and the editor has no
+                // HarfBuzz at all.
+                Assert.AreEqual(editorOs != null, importer.GetCompatibleWithEditor(),
+                    $"{path}: editor compatibility does not match what this binary is for");
+                if (editorOs == null) continue;
+                Assert.AreEqual(editorOs, importer.GetEditorData("OS"), $"{path}: wrong editor OS");
+                Assert.AreEqual(cpu, importer.GetEditorData("CPU"), $"{path}: wrong editor CPU");
             }
         }
 
@@ -95,29 +113,54 @@ namespace HappyText.Tests
         }
 
         [Test]
-        public void IosShipsADeviceFrameworkAndASimulatorOne()
+        public void IosShipsOneXcframeworkCarryingDeviceAndSimulator()
         {
-            var device = AssetImporter.GetAtPath($"{PluginRoot}/iOS/libHarfBuzzSharp.framework") as PluginImporter;
-            var simulator = AssetImporter.GetAtPath($"{PluginRoot}/iOS/Simulator/libHarfBuzzSharp.framework") as PluginImporter;
-            Assert.IsNotNull(device);
-            Assert.IsNotNull(simulator);
-
-            // Same framework name on both, so the SDK is the only thing keeping
-            // them from colliding.
-            Assert.AreEqual("DeviceSDK", device.GetPlatformData(BuildTarget.iOS, "SDK"));
-            Assert.AreEqual("SimulatorSDK", simulator.GetPlatformData(BuildTarget.iOS, "SDK"));
+            string root = $"{PluginRoot}/iOS/libHarfBuzzSharp.xcframework";
+            var importer = AssetImporter.GetAtPath(root) as PluginImporter;
+            Assert.IsNotNull(importer, "the iOS xcframework is not imported as a plugin");
 
             // A dynamic framework that is not embedded is in the Xcode project
             // and absent from the app that ships.
-            Assert.AreEqual("true", device.GetPlatformData(BuildTarget.iOS, "AddToEmbeddedBinaries"),
+            Assert.AreEqual("true", importer.GetPlatformData(BuildTarget.iOS, "AddToEmbeddedBinaries"),
                 "the iOS framework is not embedded — it links and then is not there at runtime");
 
-            // Microsoft's device framework ships a simulator Info.plist; left
-            // alone it fails device install and App Store validation.
-            string plist = File.ReadAllText(
-                Path.GetFullPath($"{PluginRoot}/iOS/libHarfBuzzSharp.framework/Info.plist"));
-            StringAssert.Contains("iPhoneOS", plist,
-                "the iOS device framework claims to be a simulator build");
+            // Device and simulator binaries have the same name, and the plugin
+            // importer has no switch to keep two of them apart. One xcframework
+            // carrying both slices is the format that solves that, so the test
+            // is that both slices are actually in there.
+            foreach (var slice in new[] { "ios-arm64", "ios-arm64_x86_64-simulator" })
+            {
+                string binary = Path.GetFullPath(
+                    $"{root}/{slice}/libHarfBuzzSharp.framework/libHarfBuzzSharp");
+                Assert.IsTrue(File.Exists(binary), $"the xcframework has no {slice} binary");
+            }
+
+            // Microsoft's device framework ships a *simulator* Info.plist, and
+            // left alone it fails device install and App Store validation. The
+            // plists are binary, so this looks for bytes rather than text.
+            var devicePlist = File.ReadAllBytes(Path.GetFullPath(
+                $"{root}/ios-arm64/libHarfBuzzSharp.framework/Info.plist"));
+            Assert.IsTrue(Contains(devicePlist, "iPhoneOS"),
+                "the iOS device slice still claims to be a simulator build");
+            Assert.IsFalse(Contains(devicePlist, "iPhoneSimulator"),
+                "the iOS device slice still claims to be a simulator build");
+
+            var manifest = File.ReadAllText(Path.GetFullPath($"{root}/Info.plist"));
+            StringAssert.Contains("XFWK", manifest, "the xcframework manifest is not an xcframework");
+            StringAssert.Contains("SupportedPlatformVariant", manifest,
+                "the xcframework manifest does not distinguish the simulator slice");
+        }
+
+        private static bool Contains(byte[] haystack, string needle)
+        {
+            var bytes = System.Text.Encoding.ASCII.GetBytes(needle);
+            for (int i = 0; i + bytes.Length <= haystack.Length; i++)
+            {
+                int j = 0;
+                while (j < bytes.Length && haystack[i + j] == bytes[j]) j++;
+                if (j == bytes.Length) return true;
+            }
+            return false;
         }
 
         [Test]

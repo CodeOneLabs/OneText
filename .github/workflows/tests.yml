@@ -21,16 +21,27 @@ jobs:
         # Two editor versions on Linux for the version-churn axis, and one
         # Windows editor because the natives are per-platform: a Linux runner
         # exercises libHarfBuzzSharp.so and would never notice if the Windows
-        # DLL were missing, mis-tagged or built without harfbuzz-subset. The
-        # host's own binary is the only one any run actually loads, which is
-        # why NativesTests checks the rest of the matrix statically.
+        # DLL were missing, mis-tagged, or named something the Windows loader
+        # will not look for — which is a mistake this package has already made
+        # once. The host's own binary is the only one any run actually loads,
+        # which is why NativesTests checks the rest of the matrix statically.
+        #
+        # The Windows job is allowed to fail for now: game-ci's test runner
+        # documents package testing as Linux-only, so this may simply not work
+        # yet, and a job nobody has ever seen go green must not be the thing
+        # that blocks a pull request. It is here to be made to work, not to be
+        # trusted — see Docs/NATIVES.md.
         include:
           - unityVersion: 2021.3.45f1
             os: ubuntu-latest
+            required: true
           - unityVersion: 6000.0.77f1
             os: ubuntu-latest
+            required: true
           - unityVersion: 6000.0.77f1
             os: windows-2022
+            required: false
+    continue-on-error: ${{ !matrix.required }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -24,13 +24,18 @@ Current version: **14.2.1.1** (HarfBuzz **14.2.1**).
 | Android arm64-v8a | `HarfBuzzSharp.NativeAssets.Android` | `runtimes/android-arm64/native/libHarfBuzzSharp.so` |
 | Android armeabi-v7a | `HarfBuzzSharp.NativeAssets.Android` | `runtimes/android-arm/native/libHarfBuzzSharp.so` |
 | Android x86_64 | `HarfBuzzSharp.NativeAssets.Android` | `runtimes/android-x64/native/libHarfBuzzSharp.so` |
-| iOS device | `HarfBuzzSharp.NativeAssets.iOS` | `runtimes/ios/native/libHarfBuzzSharp.framework` |
-| iOS simulator | `HarfBuzzSharp.NativeAssets.iOS` | `runtimes/iossimulator/native/libHarfBuzzSharp.framework` |
+| iOS device + simulator | `HarfBuzzSharp.NativeAssets.iOS` | `runtimes/ios/…` and `runtimes/iossimulator/…`, repacked into one `.xcframework` |
 
 Linux ships x64 only, because that is the only Linux target Unity's standalone
 player builds for. WebGL is absent on purpose: it is the one platform that
 needs a real toolchain (Emscripten, matched to the editor's version) and it
 gets its own milestone.
+
+Windows ARM64 is tagged `StandaloneWindows64` with `CPU: ARM64`, which is a
+Unity-6-era concept. The package still claims 2021.3 LTS, and no 2021.3 editor
+has imported these files — if an older editor cannot tell the two Win64
+binaries apart by CPU it will refuse the build, and that would be the first
+thing to try removing.
 
 ## What was checked before committing
 
@@ -49,9 +54,26 @@ Every binary, at vendor time:
   arrives at submission rather than at build. Unity records what it found as
   `Is16KbAligned` in the plugin's `.meta`, and `NativesTests` asserts it.
 
-## Two modifications, and why
+## The name in `DllImport`
 
-The iOS device framework is not committed byte-for-byte:
+`HarfBuzzApi.Lib` is `"libHarfBuzzSharp"` — with the `lib` spelled out, on
+every platform. This looks redundant and is not. il2cpp's POSIX library loader
+walks prefix and suffix variations, so on macOS, Linux and Android a bare
+`"HarfBuzzSharp"` finds `libHarfBuzzSharp.dylib`/`.so` and everything works.
+The Windows loader's `ProbeForLibrary` opens exactly the name it is given, so
+`"HarfBuzzSharp"` looks for `HarfBuzzSharp.dll`, never finds
+`libHarfBuzzSharp.dll`, and throws `DllNotFoundException` in the Windows editor
+and in both player backends. SkiaSharp spells out the `lib` for the same
+reason.
+
+`__Internal` is wrong here too, for iOS: that names a library linked into the
+executable, and this package ships iOS as a dynamic framework because the NuGet
+family has no static build. Both mistakes compile cleanly and fail at the first
+shaping call, on one platform.
+
+## Three modifications, and why
+
+The iOS binaries are not committed byte-for-byte:
 
 1. **Thinned to arm64.** The package's device framework is a fat binary of
    arm64 plus a legacy `x86_64` slice built against the device SDK. The modern
@@ -62,16 +84,19 @@ The iOS device framework is not committed byte-for-byte:
    `DTPlatformName: iphonesimulator`. Left alone, that framework fails device
    install and App Store validation. The keys are set to `iPhoneOS` /
    `iphoneos`.
+3. **Repacked as one `.xcframework`.** The device and simulator frameworks
+   have the same name, and Unity's plugin importer has no device/simulator
+   switch to keep two same-named plugins apart on one platform — so shipping
+   them as two plugins is the collision this whole file warns about. An
+   `.xcframework` is the format Apple made for exactly this: one bundle,
+   `ios-arm64` and `ios-arm64_x86_64-simulator` inside it, and Xcode picks.
+   The manifest is hand-written (`xcodebuild -create-xcframework` needs full
+   Xcode); it is a documented plist, and `NativesTests` checks both slices are
+   present and that the manifest distinguishes them.
 
 The `_CodeSignature` directories are removed from both frameworks: thinning
 invalidates the signature, and Xcode re-signs embedded frameworks at build time
 regardless.
-
-iOS is also the reason `HarfBuzzApi.Lib` is conditional. The vendored iOS
-binary is a **dynamic framework**, not a static library, so `__Internal` — the
-name for something linked into the executable — is wrong there; the framework
-is resolved by name, `libHarfBuzzSharp`. Getting that backwards still compiles,
-and fails at the first shaping call, on device only.
 
 ## Re-vendoring
 
@@ -83,7 +108,7 @@ for p in win32 linux android ios macos; do
 done
 ```
 
-Copy the files to the paths in `Runtime/Plugins/` above, redo the two iOS
+Copy the files to the paths in `Runtime/Plugins/` above, redo the three iOS
 modifications, then let Unity write the import settings rather than editing
 `.meta` YAML by hand:
 
@@ -95,11 +120,32 @@ Unity -batchmode -nographics -quit -projectPath <dev-project> \
 Every one of these files is called `libHarfBuzzSharp`, and Unity refuses a
 build when two plugins of the same name are enabled for one platform — which is
 exactly what a hand-written platform mask gets wrong. `NativesTests` fails if a
-binary is missing, marked Any Platform, tagged for the wrong CPU, not 16 KB
-aligned, or (on iOS) not embedded.
+binary is missing, marked Any Platform, tagged for the wrong CPU or editor OS,
+enabled for a platform that is not its own, not 16 KB aligned, or (on iOS) not
+embedded or missing a slice.
 
 ## Licence
 
-MIT, both HarfBuzz and the HarfBuzzSharp packaging. The licence text is
-vendored at `Runtime/Plugins/macOS/HarfBuzzSharp-LICENSE.txt` and applies to
-every binary here — they are one build tree.
+Two notices, both MIT, both at `Runtime/Plugins/` because they cover every
+binary under it — these come from one build tree.
+
+- `HarfBuzz-COPYING.txt` — HarfBuzz's own "Old MIT" licence and copyright
+  holders (Behdad Esfahbod, Google, Red Hat, Mozilla, Facebook and others).
+  This is the notice that has to travel with the binaries, because the binaries
+  *are* HarfBuzz.
+- `HarfBuzzSharp-LICENSE.txt` — the Xamarin/Microsoft MIT licence covering the
+  packaging.
+
+## What has not been verified
+
+Only macOS has run. The other binaries are checked for everything checkable
+without the platform — presence, architecture, exported symbols, page
+alignment, import settings — and no further. Specifically untested: any
+Windows, Linux, Android or iOS build; the Windows ARM64 rows on 2021.3; and
+the iOS xcframework's Xcode integration, which is the piece with the most
+moving parts.
+
+CI has never run either: the repository has no remote yet. The Windows editor
+job added for this milestone is marked `continue-on-error`, because game-ci's
+test runner documents package testing as Linux-only and the job may simply not
+work — it is there to be made to work, not to be relied on.
