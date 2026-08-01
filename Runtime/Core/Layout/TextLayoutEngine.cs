@@ -253,10 +253,17 @@ namespace HappyText
 
                 float scale = item.FontSize / item.Font.UnitsPerEm;
                 int trackingUnits = TrackingUnits(item);
-                foreach (var glyph in _scratch)
+                // The same spacing the shaping pass will apply, applied here
+                // too. Tracking already learned this lesson: a wrapper that
+                // measures one width and a renderer that draws another accepts
+                // a line as fitting and then draws it wider than the box.
+                for (int g = 0; g < _scratch.Count; g++)
                 {
+                    var glyph = _scratch[g];
                     int cluster = Math.Min(Math.Max(glyph.Cluster, item.Start), item.End - 1);
-                    _advances[cluster] += (glyph.XAdvance + TrackingFor(glyph, trackingUnits)) * scale;
+                    int extra = TrackingFor(glyph, trackingUnits)
+                        + AsianSpacingFor(text, settings, item, glyph);
+                    _advances[cluster] += (glyph.XAdvance + extra) * scale;
                 }
             }
 
@@ -601,37 +608,62 @@ namespace HappyText
         {
             if (!settings.CjkLatinSpacing && !settings.PunctuationCompression) return;
 
-            int upem = (int)item.Font.UnitsPerEm;
-            int quarterEm = upem / 4;
-
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
             {
                 var glyph = result.Glyphs[i];
-                int cluster = glyph.Cluster;
-                if (cluster < 0 || cluster >= text.Length) continue;
-
-                int extra = 0;
-                char current = text[cluster];
-                char next = cluster + 1 < text.Length ? text[cluster + 1] : '\0';
-                char previous = cluster > 0 ? text[cluster - 1] : '\0';
-
-                if (settings.CjkLatinSpacing && next != '\0' &&
-                    AsianTypography.WantsLatinGap(current, next))
-                {
-                    extra += quarterEm;
-                }
-
-                if (settings.PunctuationCompression && AsianTypography.IsCompressible(current))
-                {
-                    float give = AsianTypography.CompressionFor(previous, current, next,
-                        atLineEdge: false);
-                    extra -= (int)(glyph.XAdvance * give);
-                }
-
+                int extra = AsianSpacingFor(text, settings, item, glyph);
                 if (extra == 0) continue;
+
+                // An opening bracket's ink sits in the right half of its box, so
+                // the width it gives up is the blank on its left — and taking it
+                // off the advance alone would leave the ink where it was and
+                // push the next glyph into it. The offset moves the ink back by
+                // the same amount.
+                int shift = 0;
+                if (extra < 0 && glyph.Cluster >= 0 && glyph.Cluster < text.Length &&
+                    AsianTypography.IsOpeningPunctuation(text[glyph.Cluster]))
+                {
+                    shift = extra;
+                }
+
                 result.Glyphs[i] = new ShapedGlyph(glyph.GlyphId, glyph.Cluster,
-                    glyph.XAdvance + extra, glyph.YAdvance, glyph.XOffset, glyph.YOffset);
+                    glyph.XAdvance + extra, glyph.YAdvance, glyph.XOffset + shift, glyph.YOffset);
             }
+        }
+
+        /// <summary>
+        /// The width one glyph gains or loses to the East Asian spacing rules,
+        /// in the font's design units.
+        ///
+        /// Shared by the measuring pass and the shaping pass on purpose: the
+        /// only way two passes cannot disagree about a width is for there to be
+        /// one function that decides it.
+        /// </summary>
+        private static int AsianSpacingFor(string text, in TextLayoutSettings settings,
+            in Item item, in ShapedGlyph glyph)
+        {
+            if (!settings.CjkLatinSpacing && !settings.PunctuationCompression) return 0;
+
+            int cluster = glyph.Cluster;
+            if (cluster < 0 || cluster >= text.Length) return 0;
+
+            char current = text[cluster];
+            char next = cluster + 1 < text.Length ? text[cluster + 1] : '\0';
+            char previous = cluster > 0 ? text[cluster - 1] : '\0';
+
+            int extra = 0;
+            if (settings.CjkLatinSpacing && next != '\0' &&
+                AsianTypography.WantsLatinGap(current, next))
+            {
+                extra += (int)item.Font.UnitsPerEm / 4;
+            }
+
+            if (settings.PunctuationCompression && AsianTypography.IsCompressible(current))
+            {
+                float give = AsianTypography.CompressionFor(previous, current, next);
+                extra -= (int)(glyph.XAdvance * give);
+            }
+            return extra;
         }
 
         /// <summary>Letter spacing for a run, in the font's design units.</summary>

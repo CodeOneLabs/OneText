@@ -40,6 +40,18 @@ namespace HappyText
         public void Add(in TextEffectSpan span) => _spans.Add(span);
 
         /// <summary>
+        /// Clears the "shown finished because nothing was advancing the clock"
+        /// stamps, so effects play once a clock does start. Without this, the
+        /// first frame drawn before anyone set AnimationTime would freeze every
+        /// appearance effect as already over.
+        /// </summary>
+        public void UnlatchFrozenStamps()
+        {
+            for (int i = 0; i < _revealedAt.Length; i++)
+                if (float.IsNegativeInfinity(_revealedAt[i])) _revealedAt[i] = -1f;
+        }
+
+        /// <summary>
         /// Records that clusters up to <paramref name="revealed"/> are visible
         /// as of <paramref name="time"/>.
         ///

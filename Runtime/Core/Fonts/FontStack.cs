@@ -114,8 +114,11 @@ namespace HappyText
         /// </summary>
         public void Add(FontData font, string language)
         {
+            int before = _entries.Count;
             Add(font, null, null, null);
-            if (_entries.Count > 0) _entries[_entries.Count - 1].Language = language;
+            // Only if the font was actually accepted: stamping the language on
+            // whatever happened to be last would relabel someone else's family.
+            if (_entries.Count > before) _entries[_entries.Count - 1].Language = language;
         }
 
         /// <summary>
@@ -226,6 +229,16 @@ namespace HappyText
         private FontData ResolveForLanguage(int codepoint, string language)
         {
             if (string.IsNullOrEmpty(language)) return null;
+
+            // Only where the locale actually has an opinion. A CJK font tagged
+            // "ja" covers ASCII too, so letting the language decide every
+            // codepoint would silently move a Japanese label's Latin text,
+            // digits and punctuation into the CJK face — a whole-label font
+            // swap dressed up as a Han-unification fix. Han and kana are the
+            // characters whose correct shape depends on the reader.
+            if (codepoint > char.MaxValue ||
+                !Unicode.AsianTypography.IsIdeographic((char)codepoint)) return null;
+
             foreach (var entry in _entries)
             {
                 if (entry.Language == null || !LanguageMatches(entry.Language, language)) continue;

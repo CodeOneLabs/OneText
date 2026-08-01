@@ -46,8 +46,11 @@ from PIL import Image
 UPEM = 1000
 PPEM = 32
 
-GLYPHS = [".notdef", "A", "B", "C", "D", "AB", "space"]
-CMAP = {0x41: "A", 0x42: "B", 0x43: "C", 0x44: "D", 0x20: "space"}
+# 直 (U+76F4) is here for the Han-unification test: one codepoint whose correct
+# shape differs between Japanese and Chinese readers, so a test can check that
+# the locale — not the fallback order — decides which font draws it.
+GLYPHS = [".notdef", "A", "B", "C", "D", "AB", "space", "han"]
+CMAP = {0x41: "A", 0x42: "B", 0x43: "C", 0x44: "D", 0x20: "space", 0x76F4: "han"}
 
 
 def square(pen, x0, y0, x1, y1):
@@ -87,6 +90,10 @@ def build_outlines():
     pen = TTGlyphPen(None)
     square(pen, 50, 0, 950, 800)
     glyphs["AB"] = pen.glyph()         # the ligature's own shape
+
+    pen = TTGlyphPen(None)
+    square(pen, 100, 0, 900, 900)
+    glyphs["han"] = pen.glyph()
 
     glyphs[".notdef"] = TTGlyphPen(None).glyph()
     glyphs["space"] = TTGlyphPen(None).glyph()

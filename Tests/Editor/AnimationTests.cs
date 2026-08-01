@@ -213,6 +213,79 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void Animating_RebuildsNeitherTheLayoutNorTheQuads()
+        {
+            // Counted, not inferred. The previous version of this test compared
+            // LayoutResult before and after — but LayoutResult is the same
+            // object forever and its contents are identical after re-laying out
+            // unchanged text, so it passed while every frame re-ran everything.
+            // A cache that never hits looks exactly like one that always does,
+            // from the outside, unless somebody counts.
+            var label = NewLabel("<wave>animated text here</wave>");
+            Draw(label);
+
+            int layouts = label.LayoutRuns;
+            int builds = label.QuadBuilds;
+            Assert.Greater(layouts, 0, "the label never laid anything out");
+            Assert.Greater(builds, 0, "the label never built any quads");
+
+            for (int frame = 0; frame < 20; frame++)
+            {
+                label.AnimationTime = frame * 0.016f;
+                Draw(label);
+            }
+
+            Assert.AreEqual(layouts, label.LayoutRuns,
+                "an animation frame re-laid out the text");
+            Assert.AreEqual(builds, label.QuadBuilds,
+                "an animation frame re-clustered and re-hashed every tile — which is the " +
+                "rebuild time this design exists to avoid paying");
+
+            // And changing the text still rebuilds both.
+            label.Text = "<wave>something else</wave>";
+            Draw(label);
+            Assert.Greater(label.LayoutRuns, layouts, "changing the text must re-lay it out");
+            Assert.Greater(label.QuadBuilds, builds, "changing the text must rebuild the quads");
+        }
+
+        [Test]
+        public void Wobble_ActuallyMovesVertices()
+        {
+            // Rotation used to be carried as a displacement of the tile's
+            // centre about itself, which is identically zero — so <wobble> was
+            // a no-op that no test noticed. Vertices, not degrees.
+            var label = NewLabel("<wobble>turning</wobble>");
+            label.AnimationTime = 0f;
+            label.SetAllDirty();
+            label.Rebuild(CanvasUpdate.PreRender);
+            var still = ReadVertices(label);
+
+            label.AnimationTime = 0.3f;
+            label.SetAllDirty();
+            label.Rebuild(CanvasUpdate.PreRender);
+            var turned = ReadVertices(label);
+
+            Assert.AreEqual(still.Count, turned.Count);
+            bool moved = false;
+            for (int i = 0; i < still.Count; i++)
+                if (still[i] != turned[i]) moved = true;
+            Assert.IsTrue(moved, "<wobble> did not move a single vertex");
+
+            // A rotation moves corners without moving the centre, so the tile
+            // keeps its area: this is a turn, not a translation.
+            foreach (var quad in label.DrawnQuads)
+                Assert.AreNotEqual(0f, quad.Rotation, "the tile carries no rotation");
+        }
+
+        private static List<Vector3> ReadVertices(HappyTextLabel label)
+        {
+            var mesh = label.canvasRenderer.GetMesh();
+            var vertices = new List<Vector3>();
+            if (mesh != null) mesh.GetVertices(vertices);
+            return vertices;
+        }
+
+        [Test]
         public void Rainbow_TintsWithoutMoving()
         {
             var label = NewLabel("<rainbow>colours</rainbow>");
@@ -293,10 +366,13 @@ namespace HappyText.Tests
             // there to measure.
             var label = NewLabel("<fade speed=1>abcdefgh</fade>");
             label.MaxVisibleGraphemes = 0;
-            label.AnimationTime = 0f;
+            // A clock that has started: at exactly zero nothing is advancing it,
+            // and appearance effects are shown finished rather than freezing
+            // the text invisible.
+            label.AnimationTime = 0.001f;
             Draw(label);
 
-            // Reveal two clusters at t=0, then let time pass and reveal more.
+            // Reveal two clusters now, then let time pass and reveal more.
             label.MaxVisibleGraphemes = 2;
             Draw(label);
             label.AnimationTime = 1f;

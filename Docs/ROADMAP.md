@@ -512,6 +512,15 @@ ships built in is a starter list of about ninety common Thai words: enough that
 Thai wraps better than not at all out of the box, and not a substitute for the
 real thing. A project shipping Thai should load ICU's.
 
+**Not everything landed.** Punctuation compression is applied at shaping time,
+before line edges exist, so the half-width a mark should give up *at a line
+edge* is not implemented — only the adjacent-pair rule is. `locl` is passed to
+HarfBuzz but no test face has a `locl` table, so what is verified is that a
+language tag does not corrupt ordinary text, not that it selects regional
+forms. And the emergency line break ignores kinsoku, so a run of forbidden
+characters wider than the box does break at a forbidden character: an overfull
+line beats a line that never ends, but it is a rule with an exception.
+
 **The josa tag resolves at parse time**, which is the whole reason it is a tag
 and not just a formatter. A formatter is a C# call, and a C# call cannot help a
 string that arrived from a localisation table already assembled — which is

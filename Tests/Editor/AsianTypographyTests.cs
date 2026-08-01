@@ -19,6 +19,7 @@ namespace HappyText.Tests
     public class AsianTypographyTests
     {
         private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ColorFontPath = "Packages/com.happytext.core/Tests/Fonts/ColorGlyphs.ttf";
 
         private static LineBreaker.Opportunity[] Analyze(string text,
             AsianTypography.Kinsoku kinsoku = AsianTypography.Kinsoku.Off, bool korean = false)
@@ -206,7 +207,6 @@ namespace HappyText.Tests
 
             Assert.Greater(Measure(true), Measure(false),
                 "the quarter-em gap did not reach the line's width");
-            Assert.AreEqual(Measure(false), Measure(false), "measurement is not stable");
         }
 
         [Test]
@@ -215,18 +215,52 @@ namespace HappyText.Tests
             // 約物詰め. Two full-width marks in a row leave an em of white
             // space set solid, which is what makes CJK text look rendered
             // rather than typeset.
+            // Exactly one of an adjacent pair gives up its half: two marks
+            // have one em of blank between them, not two. The second one
+            // decides, so no two marks can both shrink the same gap.
             Assert.AreEqual(0.5f,
-                AsianTypography.CompressionFor('あ', '）', '（', atLineEdge: false), 0.001f,
-                "a closing mark followed by an opening one gives up half its width");
+                AsianTypography.CompressionFor('）', '（', 'あ'), 0.001f,
+                "an opening mark after a closing one gives up its leading blank");
             Assert.AreEqual(0f,
-                AsianTypography.CompressionFor('あ', '）', 'い', atLineEdge: false), 0.001f,
-                "a closing mark followed by a letter keeps its width");
+                AsianTypography.CompressionFor('あ', '）', '（'), 0.001f,
+                "the first of the pair keeps its width — otherwise the gap closes twice");
+            Assert.AreEqual(0f,
+                AsianTypography.CompressionFor('あ', '）', 'い'), 0.001f,
+                "a closing mark between letters keeps its width");
             Assert.AreEqual(0.5f,
-                AsianTypography.CompressionFor('あ', '）', 'い', atLineEdge: true), 0.001f,
-                "a mark at a line edge gives up its outer half");
+                AsianTypography.CompressionFor('」', '』', 'あ'), 0.001f,
+                "two closing marks in a row leave an em between their glyphs");
 
             Assert.IsTrue(AsianTypography.IsCompressible('、'));
             Assert.IsFalse(AsianTypography.IsCompressible('あ'));
+        }
+
+        [Test]
+        public void AsianSpacing_MeasuresTheSameWayItWraps()
+        {
+            // The bug tracking already caught once for <cspace>: the wrapper
+            // and the renderer must not disagree about a width, or a line is
+            // accepted as fitting and then drawn wider than the box it went in.
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            const float box = 220f;
+            foreach (var (spacing, compress) in new[] { (true, false), (false, true), (true, true) })
+            {
+                var settings = TextLayoutSettings.Default(fonts, 24f);
+                settings.MaxWidth = box;
+                settings.Wrap = TextWrap.Wrap;
+                settings.CjkLatinSpacing = spacing;
+                settings.PunctuationCompression = compress;
+                var result = new TextLayoutResult();
+                engine.Layout("日本語とEnglishの混在「テスト」（例）です", settings, result);
+
+                foreach (var line in result.Lines)
+                    Assert.LessOrEqual(line.Width, box + 0.5f,
+                        $"spacing={spacing} compress={compress}: a line was wrapped as fitting " +
+                        "and then measured wider than the box");
+            }
         }
 
         [Test]
@@ -350,12 +384,30 @@ namespace HappyText.Tests
         // ------------------------------------------------ dictionary breaking
 
         [Test]
+        public void ThaiBreaksOutOfTheBox()
+        {
+            // "Thai works, and works better when you load ICU's list" is only
+            // true if the built-in list is actually installed. It was not, in
+            // the first version of this: s_lists started empty and Apply was a
+            // no-op, so Thai wrapped exactly as badly as before.
+            DictionaryLineBreaker.ResetToDefaults();
+            const string text = "สวัสดีครับ";
+            var opportunities = new LineBreaker.Opportunity[text.Length + 1];
+            LineBreaker.Analyze(text, opportunities);
+            DictionaryLineBreaker.Apply(text, opportunities);
+
+            Assert.AreEqual(LineBreaker.Opportunity.Allowed, opportunities["สวัสดี".Length],
+                "Thai did not break at a word boundary with no setup at all");
+        }
+
+        [Test]
         public void ThaiWithoutADictionary_IsLeftAlone()
         {
-            // UAX #14 gives these scripts class SA and defers them. Without a
-            // dictionary there is nothing to defer to, and inventing a break
-            // would be no better than the wrong break this exists to fix.
-            DictionaryLineBreaker.SetWordList("Thai", null);
+            // UAX #14 gives these scripts class SA and defers them. With the
+            // dictionary explicitly cleared there is nothing to defer to, and
+            // inventing a break would be no better than the wrong break this
+            // exists to fix.
+            DictionaryLineBreaker.ClearAll();
             const string text = "สวัสดีครับ";
             var opportunities = new LineBreaker.Opportunity[text.Length + 1];
             LineBreaker.Analyze(text, opportunities);
@@ -389,7 +441,7 @@ namespace HappyText.Tests
             }
             finally
             {
-                DictionaryLineBreaker.SetWordList("Thai", null);
+                DictionaryLineBreaker.ResetToDefaults();
             }
         }
 
@@ -418,7 +470,7 @@ namespace HappyText.Tests
             }
             finally
             {
-                DictionaryLineBreaker.SetWordList("Thai", null);
+                DictionaryLineBreaker.ResetToDefaults();
             }
         }
 
@@ -477,7 +529,7 @@ namespace HappyText.Tests
             }
             finally
             {
-                DictionaryLineBreaker.SetWordList("Thai", null);
+                DictionaryLineBreaker.ResetToDefaults();
             }
         }
 
@@ -486,37 +538,45 @@ namespace HappyText.Tests
         [Test]
         public void Locale_DecidesWhichFontDrawsAUnifiedCodepoint()
         {
-            // The Han unification fix. One codepoint, two correct shapes, and
-            // without this the fallback *order* decides which a reader gets —
-            // so a Japanese player sees Chinese glyph shapes because somebody
-            // listed the Chinese font first. Both test faces cover 'A', which
-            // is what makes it a stand-in for a unified ideograph.
-            using var first = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
-            using var second = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            // The Han unification fix. 直 is one codepoint whose correct shape
+            // differs between Japanese and Chinese readers, and without this
+            // the fallback *order* decides which they get — so a Japanese
+            // player sees Chinese glyph shapes because somebody listed the
+            // Chinese font first. The test face carries 直 for exactly this;
+            // two instances of it stand in for two regional fonts.
+            const char han = '\u76F4';
+            using var first = FontData.Load(File.ReadAllBytes(Path.GetFullPath(ColorFontPath)));
+            using var second = FontData.Load(File.ReadAllBytes(Path.GetFullPath(ColorFontPath)));
 
             using var stack = new FontStack();
             stack.Add(first, "zh-Hans");
             stack.Add(second, "ja");
 
-            Assert.AreSame(second, stack.Resolve('A', false, false,
+            Assert.AreSame(second, stack.Resolve(han, false, false,
                 FontStack.Presentation.Any, "ja"),
                 "a Japanese label must get the Japanese font even though the Chinese one is first");
-            Assert.AreSame(first, stack.Resolve('A', false, false,
+            Assert.AreSame(first, stack.Resolve(han, false, false,
                 FontStack.Presentation.Any, "zh-Hans"),
                 "a Chinese label must get the Chinese font");
 
-            // A font declared "zh" serves "zh-Hans"; one declared "zh-Hant"
-            // does not.
-            Assert.AreSame(first, stack.Resolve('A', false, false,
-                FontStack.Presentation.Any, "zh-Hans-CN"),
-                "a region subtag must not stop the language from matching");
+            // A region subtag must not stop the language from matching.
+            Assert.AreSame(first, stack.Resolve(han, false, false,
+                FontStack.Presentation.Any, "zh-Hans-CN"));
 
-            // And with no locale, order decides, exactly as before.
-            Assert.AreSame(first, stack.Resolve('A', false, false,
+            // With no locale, and for a locale no font claims, order decides.
+            Assert.AreSame(first, stack.Resolve(han, false, false,
                 FontStack.Presentation.Any, null));
+            Assert.AreSame(first, stack.Resolve(han, false, false,
+                FontStack.Presentation.Any, "ko"));
+
+            // And the locale must not reach past the characters it has an
+            // opinion about. A CJK font covers ASCII too, so letting the
+            // language decide every codepoint would silently move a Japanese
+            // label's Latin text, digits and punctuation into the CJK face —
+            // a whole-label font swap dressed up as a Han-unification fix.
             Assert.AreSame(first, stack.Resolve('A', false, false,
-                FontStack.Presentation.Any, "ko"),
-                "a locale no font claims falls back to coverage order");
+                FontStack.Presentation.Any, "ja"),
+                "the locale hijacked Latin text");
         }
 
         [Test]

@@ -130,12 +130,16 @@ namespace HappyText.Unicode
         /// tailoring as exactly that, and it keeps the wrapper — which has
         /// enough to think about — from needing to know what a small kana is.
         ///
-        /// The degenerate case is the one from the bug trackers: a run of "！！！！"
-        /// in a chat message. Every one of them is forbidden at a line start, so
-        /// a naive rule walks the break backwards past all of them and can
-        /// consume the whole line. The walk is bounded, and when it cannot find
-        /// a legal break it leaves the original one — an overfull line is bad
-        /// typography, and a lost line is a bug.
+        /// This only ever <em>removes</em> opportunities, which is what makes
+        /// the degenerate case safe. A run of "！！！！" in a chat message — the
+        /// one from the bug tracker — has no legal break anywhere inside it, so
+        /// every opportunity goes; the wrapper then falls through to its
+        /// emergency grapheme-cluster break and the line is overfull rather
+        /// than lost. That is the right trade (bad typography beats missing
+        /// text) and it is worth being explicit that the emergency path does
+        /// not consult kinsoku: an unbreakable run does get broken at a
+        /// forbidden character, because the alternative is a line that never
+        /// ends.
         /// </summary>
         public static void ApplyKinsoku(string text, LineBreaker.Opportunity[] opportunities,
             Kinsoku severity)
@@ -202,22 +206,26 @@ namespace HappyText.Unicode
         /// middle of a sentence — which is what makes CJK text look merely
         /// rendered rather than typeset.
         /// </summary>
-        public static float CompressionFor(char previous, char current, char next, bool atLineEdge)
+        public static float CompressionFor(char previous, char current, char next)
         {
-            // Half width back when a closing mark is followed by an opening
-            // one, or by another closing one: their blank halves are adjacent.
-            if (In(ClosingPunctuation, current))
-            {
-                if (In(OpeningPunctuation, next) || In(ClosingPunctuation, next)) return 0.5f;
-                if (atLineEdge) return 0.5f;
-            }
-            if (In(OpeningPunctuation, current))
-            {
-                if (In(OpeningPunctuation, previous) || In(ClosingPunctuation, previous)) return 0.5f;
-                if (atLineEdge) return 0.5f;
-            }
+            // A pair of adjacent marks has one em of blank between them, not
+            // two — so exactly one of the pair gives up its half. The rule is
+            // that the *second* one does, which keeps the decision local: a
+            // mark looks only at what came before it, and no two marks can both
+            // decide to shrink the same gap.
+            if (In(OpeningPunctuation, current) &&
+                (In(OpeningPunctuation, previous) || In(ClosingPunctuation, previous)))
+                return 0.5f;
+
+            // Two closing marks in a row: 」』 leaves an em between the glyphs.
+            if (In(ClosingPunctuation, current) && In(ClosingPunctuation, previous))
+                return 0.5f;
+
             return 0f;
         }
+
+        /// <summary>True for full-width marks whose ink sits in the right half.</summary>
+        public static bool IsOpeningPunctuation(char c) => In(OpeningPunctuation, c);
 
         /// <summary>True if the character is full-width punctuation this can compress.</summary>
         public static bool IsCompressible(char c) =>

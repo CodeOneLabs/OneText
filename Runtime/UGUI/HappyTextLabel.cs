@@ -126,9 +126,16 @@ namespace HappyText.UGUI
 
         // The quad cache's own validity: the layout it was built from, and the
         // atlas version whose uv rects it baked.
-        private bool _quadsValid, _quadsLayoutKeyValid;
+        // Everything the cached quads baked into themselves: which layout they
+        // came from, and the version of every atlas whose uv rects they hold.
+        // A colour tile's rect goes stale on a colour-atlas eviction exactly as
+        // a glyph's does on an SDF one, and a sprite sheet swap changes the
+        // pictures without changing anything else.
+        private bool _quadsValid;
         private int _quadsLayoutGeneration = -1;
         private int _quadsAtlasVersion = -1;
+        private int _quadsColorVersion = -1;
+        private int _quadsSpriteVersion = -1;
 
         // Bumped by anything the key cannot see: a font change, a style edit, a
         // markup re-parse. Cheaper and safer than trying to hash the world.
@@ -397,9 +404,27 @@ namespace HappyText.UGUI
             set { _kinsoku = value; InvalidateText(); }
         }
 
+        /// <summary>The quarter-em gap between Han/Kana and Latin runs.</summary>
+        public bool CjkLatinSpacing
+        {
+            get => _cjkLatinSpacing;
+            set { _cjkLatinSpacing = value; InvalidateText(); }
+        }
+
+        /// <summary>Compress full-width punctuation (約物詰め).</summary>
+        public bool PunctuationCompression
+        {
+            get => _punctuationCompression;
+            set { _punctuationCompression = value; InvalidateText(); }
+        }
+
+        // A subtag boundary, not a prefix: "kok" is Konkani, and giving it
+        // Korean word wrap would be a silent wrong answer in a language even
+        // further from anyone's notice than Korean.
         private static bool IsKorean(string language) =>
             !string.IsNullOrEmpty(language) &&
-            (language.StartsWith("ko", System.StringComparison.OrdinalIgnoreCase));
+            language.StartsWith("ko", System.StringComparison.OrdinalIgnoreCase) &&
+            (language.Length == 2 || language[2] == '-');
 
         private int NamedSpriteIndex(string spriteName) =>
             _sprites != null ? _sprites.IndexOf(spriteName) : -1;
@@ -1074,6 +1099,10 @@ namespace HappyText.UGUI
             // Animate on, or anyone who has moved AnimationTime themselves. A
             // label sitting in the Scene view with neither is shown finished.
             bool clockRunning = (Application.isPlaying && _animate) || _animationTime > 0f;
+            // Never latched: a script driving AnimationTime starts at 0 like
+            // everyone else, and stamping its first frame as "finished for ever"
+            // would mean appearance effects that never play.
+            if (clockRunning) _animator.UnlatchFrozenStamps();
             _animator.NoteReveal(_maxVisibleGraphemes, _layout.GraphemeCount,
                 clockRunning ? _animationTime : float.NegativeInfinity);
             var context = new TextQuadContext(_layout, _layout.GraphemeCount, _animationTime);
@@ -1241,15 +1270,16 @@ namespace HappyText.UGUI
             // clustering every run, hashing every tile, walking the grapheme
             // table per quad — is precisely the "rebuild time" this design
             // promises animated text does not pay.
+            int colorVersion = SharedGlyphAtlas.ColorAtlasExists
+                ? SharedGlyphAtlas.ColorAtlas.Version
+                : 0;
+            int spriteVersion = _sprites != null ? _sprites.GetInstanceID() : 0;
+
             if (_quadsValid && _quadsLayoutGeneration == _layoutGeneration &&
-                _quadsAtlasVersion == atlas.Version && _quadsLayoutKeyValid)
+                _quadsAtlasVersion == atlas.Version && _quadsColorVersion == colorVersion &&
+                _quadsSpriteVersion == spriteVersion)
             {
-                _quadBuilds++;
-            _quadsValid = true;
-            _quadsLayoutGeneration = _layoutGeneration;
-            _quadsAtlasVersion = atlas.Version;
-            _quadsLayoutKeyValid = true;
-            EmitQuads(vh);
+                EmitQuads(vh);
                 AtlasFlushScheduler.Request();
                 if (SharedGlyphAtlas.ColorAtlasExists) SharedGlyphAtlas.ColorAtlas.Flush();
                 return;
@@ -1337,6 +1367,18 @@ namespace HappyText.UGUI
                 }
                 runIndex++;
             }
+
+            // The quads are now current for this layout and these atlases;
+            // arming the cache here, at the end of the build, is what lets the
+            // next animation frame skip straight to EmitQuads.
+            _quadBuilds++;
+            _quadsValid = true;
+            _quadsLayoutGeneration = _layoutGeneration;
+            _quadsAtlasVersion = atlas.Version;
+            _quadsColorVersion = SharedGlyphAtlas.ColorAtlasExists
+                ? SharedGlyphAtlas.ColorAtlas.Version
+                : 0;
+            _quadsSpriteVersion = spriteVersion;
 
             EmitQuads(vh);
 

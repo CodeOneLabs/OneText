@@ -132,8 +132,48 @@ namespace HappyText.Unicode
     /// </summary>
     public static class DictionaryLineBreaker
     {
+        // Not synchronised: layout is main-thread, and a dictionary is
+        // installed at startup rather than mid-frame. If shaping ever goes
+        // parallel this needs the same treatment FontData got.
+
         private static readonly Dictionary<string, WordList> s_lists =
             new Dictionary<string, WordList>(StringComparer.OrdinalIgnoreCase);
+
+        private static bool s_installedDefaults;
+
+        /// <summary>
+        /// Installs the built-in lists on first use.
+        ///
+        /// Called from <see cref="Apply"/> rather than a static constructor, so
+        /// a project that replaces the Thai list before drawing anything is not
+        /// paying to build one it throws away — and so that "Thai works out of
+        /// the box" is true rather than an instruction in a README.
+        /// </summary>
+        public static void EnsureDefaults()
+        {
+            if (s_installedDefaults) return;
+            s_installedDefaults = true;
+            if (!s_lists.ContainsKey("Thai")) s_lists["Thai"] = BuiltInThai();
+        }
+
+        /// <summary>
+        /// Forgets every list, including the built-in ones, and stops them
+        /// being reinstalled. For tests, and for a project that would rather
+        /// leave Thai unbroken than break it with a partial dictionary.
+        /// </summary>
+        public static void ClearAll()
+        {
+            s_lists.Clear();
+            s_installedDefaults = true;
+        }
+
+        /// <summary>Back to just the built-in lists. For tests.</summary>
+        public static void ResetToDefaults()
+        {
+            s_lists.Clear();
+            s_installedDefaults = false;
+            EnsureDefaults();
+        }
 
         /// <summary>
         /// Registers the word list for a script — "Thai", "Lao", "Khmer",
@@ -143,6 +183,7 @@ namespace HappyText.Unicode
         public static void SetWordList(string script, WordList words)
         {
             if (string.IsNullOrEmpty(script)) return;
+            s_installedDefaults = true; // an explicit list is never overwritten by a default
             if (words == null) s_lists.Remove(script);
             else s_lists[script] = words;
         }
@@ -180,6 +221,7 @@ namespace HappyText.Unicode
         /// </summary>
         public static void Apply(string text, LineBreaker.Opportunity[] opportunities)
         {
+            EnsureDefaults();
             if (string.IsNullOrEmpty(text) || s_lists.Count == 0) return;
 
             int n = Math.Min(text.Length, opportunities.Length - 1);
