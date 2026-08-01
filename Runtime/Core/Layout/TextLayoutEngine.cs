@@ -41,11 +41,24 @@ namespace HappyText
         private float[] _advances = new float[64];
         private bool[] _graphemeStart = new bool[65];
 
+        // What a full-width mark would give up if a line began or ended on it,
+        // in layout units, over and above the adjacency compression already in
+        // its advance. Measured here rather than at the line edge because the
+        // wrapper has to know it *before* it decides where the edge is — that
+        // is the whole point of the rule: half an em of invisible blank should
+        // not push a word to the next line.
+        private float[] _startGive = new float[64];
+        private float[] _endGive = new float[64];
+
+        /// <summary>Whether this layout is costing line edges at all.</summary>
+        private bool _edgeGive;
+
         /// <summary>Lays <paramref name="text"/> out into <paramref name="result"/>.</summary>
         public void Layout(string text, in TextLayoutSettings settings, TextLayoutResult result)
         {
             result.Clear();
             _spanCursor = 0;
+            _edgeGive = settings.PunctuationCompression;
             var primary = settings.Fonts?.Primary;
             if (primary == null || settings.FontSize <= 0f) return;
             result.FontSize = settings.FontSize;
@@ -148,7 +161,11 @@ namespace HappyText
             if (_opportunities.Length < length + 1)
                 _opportunities = new LineBreaker.Opportunity[length * 2 + 2];
             if (_advances.Length < length + 1)
+            {
                 _advances = new float[length * 2 + 2];
+                _startGive = new float[length * 2 + 2];
+                _endGive = new float[length * 2 + 2];
+            }
             if (_graphemeStart.Length < length + 1)
                 _graphemeStart = new bool[length * 2 + 2];
         }
@@ -162,7 +179,13 @@ namespace HappyText
         private byte BuildItems(string text, in TextLayoutSettings settings, int start, int end)
         {
             _items.Clear();
-            Array.Clear(_advances, start, Math.Max(0, end - start));
+            int span = Math.Max(0, end - start);
+            Array.Clear(_advances, start, span);
+            if (_edgeGive)
+            {
+                Array.Clear(_startGive, start, span);
+                Array.Clear(_endGive, start, span);
+            }
             if (start >= end) return settings.BaseDirection == BidiAlgorithm.AutoDirection
                 ? (byte)0 : settings.BaseDirection;
 
@@ -264,6 +287,22 @@ namespace HappyText
                     int extra = TrackingFor(glyph, trackingUnits)
                         + AsianSpacingFor(text, settings, item, glyph);
                     _advances[cluster] += (glyph.XAdvance + extra) * scale;
+
+                    // Both edges are costed for every character, because which
+                    // ones end up at a line edge is exactly what the wrapper is
+                    // about to decide. A give is a width the character does not
+                    // need *if* the line breaks there, so it is subtracted from
+                    // the candidate line rather than from the advance.
+                    //
+                    // Behind a flag, not behind the settings check inside the
+                    // rule: this is the innermost loop in the engine, and most
+                    // projects will never turn 約物詰め on. They should not pay
+                    // two multiplies and two array writes per glyph for it.
+                    if (!_edgeGive) continue;
+                    _startGive[cluster] +=
+                        -LineEdgeCompressionFor(text, settings, item, glyph, LineEdge.Start) * scale;
+                    _endGive[cluster] +=
+                        -LineEdgeCompressionFor(text, settings, item, glyph, LineEdge.End) * scale;
                 }
             }
 
@@ -367,22 +406,42 @@ namespace HappyText
             {
                 width += _advances[i - 1];
                 if (i >= end || _opportunities[i] != LineBreaker.Opportunity.Allowed) continue;
-                if (width - TrailingSpaceWidth(text, lineStart, i) <= settings.MaxWidth) best = i;
+                if (width - TrailingSpaceWidth(text, lineStart, i) - EdgeGive(lineStart, i)
+                    <= settings.MaxWidth) best = i;
                 else break;
             }
             if (best > lineStart) return best;
 
             // Emergency break: no opportunity fits, so break the word itself at
             // the last grapheme cluster boundary that fits (never zero-length).
-            int lastFit = -1;
+            //
+            // Kinsoku gets a vote here, which it did not before. Walking the
+            // break back to a legal boundary is 追い出し — push-out — and it is
+            // what a typesetter does with a 。 that lands at a line start.
+            int lastFit = -1, lastLegalFit = -1;
             width = 0f;
             for (int i = lineStart + 1; i <= end; i++)
             {
                 width += _advances[i - 1];
                 if (i >= end || !_graphemeStart[i]) continue;
-                if (width <= settings.MaxWidth) lastFit = i;
-                else break;
+                if (width > settings.MaxWidth) break;
+                lastFit = i;
+                if (LegalBreak(text, settings, i)) lastLegalFit = i;
             }
+            // But it is a vote, not a veto, and the bound on the walk is the
+            // one thing here worth getting right: TMP's famous ！！！！ bug is an
+            // unbounded push-out losing the line, and a fixed cap would be a
+            // magic number in a milestone whose whole claim is that its rules
+            // are published ones. The bound is push-out's own purpose. Giving
+            // up width buys a legal line start; if the line we push onto has no
+            // legal break inside the box either, it buys nothing, and we have
+            // shortened this line to move the same fault one line down. So:
+            // walk back only when the walk actually resolves something.
+            if (lastLegalFit > lineStart && lastLegalFit != lastFit &&
+                !PushOutHelps(text, settings, lastLegalFit, end))
+                lastLegalFit = -1;
+
+            if (lastLegalFit > lineStart) return lastLegalFit;
             if (lastFit > lineStart) return lastFit;
 
             for (int i = lineStart + 1; i <= end; i++)
@@ -390,12 +449,63 @@ namespace HappyText
             return end;
         }
 
+        /// <summary>
+        /// Whether pushing the break back to <paramref name="lineStart"/> gains
+        /// anything: can the line starting there end legally inside the box?
+        ///
+        /// One line of lookahead is enough. Either the pushed-out run fits with
+        /// a legal break after it — the ordinary case, a 。 or a 」 that just
+        /// needed to travel with the character before it — or the rest of the
+        /// text fits entirely, or the run of forbidden characters is wider than
+        /// the box, which is the case no rule can win and the one the bug
+        /// tracker is full of.
+        /// </summary>
+        private bool PushOutHelps(string text, in TextLayoutSettings settings, int lineStart, int end)
+        {
+            float width = 0f;
+            for (int i = lineStart + 1; i <= end; i++)
+            {
+                width += _advances[i - 1];
+                if (width > settings.MaxWidth) return false;
+                if (i == end) return true;
+                if (_graphemeStart[i] && LegalBreak(text, settings, i)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True if breaking at <paramref name="index"/> would not violate
+        /// kinsoku — the same question <see cref="AsianTypography.ApplyKinsoku"/>
+        /// asks of the opportunity table, asked again where there is no
+        /// opportunity to consult.
+        /// </summary>
+        private static bool LegalBreak(string text, in TextLayoutSettings settings, int index)
+        {
+            if (settings.Kinsoku == AsianTypography.Kinsoku.Off || index <= 0 ||
+                index >= text.Length) return true;
+            return !AsianTypography.ForbiddenAtLineStart(text[index], settings.Kinsoku) &&
+                   !AsianTypography.ForbiddenAtLineEnd(text[index - 1], settings.Kinsoku);
+        }
+
         private float MeasureVisible(string text, int start, int end)
         {
             float width = 0f;
             for (int i = start; i < end; i++) width += _advances[i];
-            return width - TrailingSpaceWidth(text, start, end);
+            return width - TrailingSpaceWidth(text, start, end) - EdgeGive(start, end);
         }
+
+        /// <summary>
+        /// The width [start, end) would give back by being a line: the blank
+        /// half of an opening mark at its start, of a closing mark at its end.
+        ///
+        /// Read here and applied to the glyphs in <see cref="ShapeRun"/>, both
+        /// from <see cref="LineEdgeCompressionFor"/> — the same discipline the
+        /// adjacency rule and tracking already follow, because a wrapper that
+        /// measures one width and a renderer that draws another is the bug this
+        /// engine keeps not having.
+        /// </summary>
+        private float EdgeGive(int start, int end) =>
+            !_edgeGive || end <= start ? 0f : _startGive[start] + _endGive[end - 1];
 
         private float TrailingSpaceWidth(string text, int start, int end)
         {
@@ -420,7 +530,7 @@ namespace HappyText
                 int s = Math.Max(item.Start, start);
                 int e = Math.Min(item.End, end);
                 if (s >= e) continue;
-                _lineRuns.Add(ShapeRun(text, settings, result, item, s, e));
+                _lineRuns.Add(ShapeRun(text, settings, result, item, s, e, start, end));
             }
             if (withEllipsis)
             {
@@ -518,8 +628,14 @@ namespace HappyText
             return item.FontSize * Mathf.Max(0.01f, aspect);
         }
 
+        /// <summary>
+        /// Shapes [start, end) of one item. <paramref name="lineStart"/> and
+        /// <paramref name="lineEnd"/> are the line this run belongs to, which
+        /// the run itself may only be part of — the line-edge punctuation rule
+        /// is the one thing here that cannot be decided from the run alone.
+        /// </summary>
         private TextRun ShapeRun(string text, in TextLayoutSettings settings, TextLayoutResult result,
-            in Item item, int start, int end)
+            in Item item, int start, int end, int lineStart, int lineEnd)
         {
             if (item.Style.IsSprite)
             {
@@ -558,6 +674,13 @@ namespace HappyText
             // line when right-aligned. It also has to be the same rule the
             // wrapper measured with, or a line can be accepted as fitting and
             // then come out wider.
+            // Asian spacing first, then tracking. The order matters because
+            // compression is a fraction of an advance, and the measuring pass
+            // takes that fraction of the shaper's advance — so this pass has to
+            // take it before letter spacing has inflated the number, or a label
+            // with both wraps by one width and draws at another.
+            ApplyAsianSpacing(text, settings, result, item, glyphStart, lineStart, lineEnd);
+
             int trackingUnits = TrackingUnits(item);
             if (trackingUnits != 0f)
             {
@@ -570,8 +693,6 @@ namespace HappyText
                         glyph.XAdvance + extra, glyph.YAdvance, glyph.XOffset, glyph.YOffset);
                 }
             }
-
-            ApplyAsianSpacing(text, settings, result, item, glyphStart);
 
             float width = 0f;
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
@@ -604,14 +725,15 @@ namespace HappyText
         /// white space in the middle of a sentence.
         /// </summary>
         private static void ApplyAsianSpacing(string text, in TextLayoutSettings settings,
-            TextLayoutResult result, in Item item, int glyphStart)
+            TextLayoutResult result, in Item item, int glyphStart, int lineStart, int lineEnd)
         {
             if (!settings.CjkLatinSpacing && !settings.PunctuationCompression) return;
 
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
             {
                 var glyph = result.Glyphs[i];
-                int extra = AsianSpacingFor(text, settings, item, glyph);
+                int extra = AsianSpacingFor(text, settings, item, glyph)
+                    + LineEdgeCompressionFor(text, settings, item, glyph, EdgeAt(glyph, lineStart, lineEnd));
                 if (extra == 0) continue;
 
                 // An opening bracket's ink sits in the right half of its box, so
@@ -666,6 +788,57 @@ namespace HappyText
             return extra;
         }
 
+        /// <summary>Which line edge, if either, a character sits on.</summary>
+        private enum LineEdge { None, Start, End }
+
+        private static LineEdge EdgeAt(in ShapedGlyph glyph, int lineStart, int lineEnd)
+        {
+            if (glyph.Cluster == lineStart) return LineEdge.Start;
+            if (glyph.Cluster == lineEnd - 1) return LineEdge.End;
+            return LineEdge.None;
+        }
+
+        /// <summary>
+        /// The width a full-width mark gives up for sitting at a line edge, in
+        /// the font's design units — 行頭・行末の約物. Negative, like every
+        /// other compression here.
+        ///
+        /// The two halves of the rule do not stack. A mark has one blank half
+        /// to surrender, so a 」 that is both preceded by another closing mark
+        /// and last on its line gives up half an em, not a whole one — hence
+        /// the subtraction rather than a second term. That is also what keeps
+        /// this correct at a line *start*, where the adjacency rule was decided
+        /// against a neighbour that is now on the previous line: whatever it
+        /// concluded, the answer for an opening mark at a line start is half an
+        /// em either way.
+        /// </summary>
+        private static int LineEdgeCompressionFor(string text, in TextLayoutSettings settings,
+            in Item item, in ShapedGlyph glyph, LineEdge edge)
+        {
+            if (!settings.PunctuationCompression || edge == LineEdge.None) return 0;
+
+            // The rule is about the visual edges of the line, and inside an RTL
+            // run the logical first character is the visual last one. Rather
+            // than compress the wrong end, leave right-to-left runs alone: a
+            // full-width CJK mark logically first on a line and visually last
+            // is not a case these specs are written about.
+            if ((item.Level & 1) != 0) return 0;
+
+            int cluster = glyph.Cluster;
+            if (cluster < 0 || cluster >= text.Length) return 0;
+
+            char current = text[cluster];
+            float give = edge == LineEdge.Start
+                ? AsianTypography.CompressionAtLineStart(current)
+                : AsianTypography.CompressionAtLineEnd(current);
+            if (give <= 0f) return 0;
+
+            char next = cluster + 1 < text.Length ? text[cluster + 1] : '\0';
+            char previous = cluster > 0 ? text[cluster - 1] : '\0';
+            give -= AsianTypography.CompressionFor(previous, current, next);
+            return give <= 0f ? 0 : -(int)(glyph.XAdvance * give);
+        }
+
         /// <summary>Letter spacing for a run, in the font's design units.</summary>
         private static int TrackingUnits(in Item item) =>
             item.Style.LetterSpacingEm == 0f
@@ -694,7 +867,10 @@ namespace HappyText
                 Style = TextStyle.Default,
                 FontSize = settings.FontSize,
             };
-            var run = ShapeRun(EllipsisText, settings, result, item, 0, EllipsisText.Length);
+            // No line edge: the indices here are into "…", not into the text,
+            // so a line-edge rule keyed on them would be answering a different
+            // question. The ellipsis is not a compressible mark in any case.
+            var run = ShapeRun(EllipsisText, settings, result, item, 0, EllipsisText.Length, -1, -1);
             run.TextStart = textPosition;
             run.TextLength = 0;
             return run;

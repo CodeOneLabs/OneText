@@ -20,6 +20,7 @@ namespace HappyText.Tests
     {
         private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
         private const string ColorFontPath = "Packages/com.happytext.core/Tests/Fonts/ColorGlyphs.ttf";
+        private const string LoclFontPath = "Packages/com.happytext.core/Tests/Fonts/LoclRegional.ttf";
 
         private static LineBreaker.Opportunity[] Analyze(string text,
             AsianTypography.Kinsoku kinsoku = AsianTypography.Kinsoku.Off, bool korean = false)
@@ -117,6 +118,92 @@ namespace HappyText.Tests
             foreach (var line in result.Lines) covered += line.TextLength;
             Assert.AreEqual(text.Length, covered,
                 "wrapping lost characters — the kinsoku walk consumed text it should have kept");
+
+            foreach (var line in result.Lines)
+                Assert.Greater(line.TextLength, 0,
+                    "a zero-length line — the walk backwards made no progress");
+        }
+
+        [Test]
+        public void EmergencyBreak_DoesNotPushOutWhenPushingOutCannotHelp()
+        {
+            // The bound on 追い出し, and the reason the ！！！！ bug was a bug: a
+            // walk backwards that resolves nothing is not a smaller fault than
+            // the one it was avoiding, it is the same fault one line later plus
+            // a short line. Here the run of forbidden marks is wider than the
+            // box, so wherever this line ends the next one starts on a 。 — and
+            // the right answer is to stop paying for it.
+            const string text = "aaa。。。。。。a";
+
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            var probe = TextLayoutSettings.Default(fonts, 24f);
+            probe.Wrap = TextWrap.NoWrap;
+            var measured = new TextLayoutResult();
+            engine.Layout("aaa", probe, measured);
+
+            var settings = TextLayoutSettings.Default(fonts, 24f);
+            settings.Wrap = TextWrap.Wrap;
+            settings.MaxWidth = measured.Width + 0.1f;
+            settings.Kinsoku = AsianTypography.Kinsoku.Normal;
+            var result = new TextLayoutResult();
+            engine.Layout(text, settings, result);
+
+            Assert.AreEqual(3, result.Lines[0].TextLength,
+                "the line was shortened for a push-out that resolves nothing");
+
+            int covered = 0;
+            foreach (var line in result.Lines) covered += line.TextLength;
+            Assert.AreEqual(text.Length, covered, "wrapping lost characters");
+        }
+
+        [Test]
+        public void EmergencyBreak_PrefersALegalBoundary()
+        {
+            // The emergency break used to ignore kinsoku outright, so a 。 that
+            // happened to fall one character past the box start became a line
+            // start — the exact fault the tailoring exists to prevent, arriving
+            // through the one path that never asked. Walking back one character
+            // is 追い出し, and it costs one character.
+            //
+            // The text has no break opportunity anywhere UAX #14 would take
+            // (no spaces, and nothing may break before 。), so every line here
+            // comes from the emergency path.
+            const string text = "aaa。a";
+
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            // A box that holds exactly three of the letters, so the last
+            // boundary that fits is the one that strands the 。.
+            var probe = TextLayoutSettings.Default(fonts, 24f);
+            probe.Wrap = TextWrap.NoWrap;
+            var measured = new TextLayoutResult();
+            engine.Layout("aaa", probe, measured);
+            float box = measured.Width + 0.1f;
+
+            int FirstLine(AsianTypography.Kinsoku kinsoku)
+            {
+                var settings = TextLayoutSettings.Default(fonts, 24f);
+                settings.Wrap = TextWrap.Wrap;
+                settings.MaxWidth = box;
+                settings.Kinsoku = kinsoku;
+                var result = new TextLayoutResult();
+                engine.Layout(text, settings, result);
+
+                int covered = 0;
+                foreach (var line in result.Lines) covered += line.TextLength;
+                Assert.AreEqual(text.Length, covered, $"{kinsoku}: wrapping lost characters");
+                return result.Lines[0].TextLength;
+            }
+
+            Assert.AreEqual(3, FirstLine(AsianTypography.Kinsoku.Off),
+                "with the tailoring off the greedy break should take everything that fits");
+            Assert.AreEqual(2, FirstLine(AsianTypography.Kinsoku.Normal),
+                "the emergency break stranded 。 at a line start");
         }
 
         // ------------------------------------------------------- Korean wrap
@@ -282,6 +369,99 @@ namespace HappyText.Tests
 
             Assert.Less(Measure(true), Measure(false),
                 "compression did not narrow a line full of full-width punctuation");
+        }
+
+        /// <summary>Width of one NoWrap line, with compression on or off.</summary>
+        private static float LineWidth(TextLayoutEngine engine, FontStack fonts, string text,
+            bool compress)
+        {
+            var settings = TextLayoutSettings.Default(fonts, 32f);
+            settings.Wrap = TextWrap.NoWrap;
+            settings.PunctuationCompression = compress;
+            var result = new TextLayoutResult();
+            engine.Layout(text, settings, result);
+            return result.Width;
+        }
+
+        [Test]
+        public void LineEdgePunctuation_GivesUpItsBlankHalf()
+        {
+            // 行頭・行末の約物, the half of the rule that needs to know where the
+            // lines are. A 。 last on a line has its blank against the right
+            // margin — invisible, and half an em of width the wrapper counted.
+            // An opening bracket first on a line has its blank against the left
+            // margin, where it reads as an indent nobody asked for.
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            Assert.Less(LineWidth(engine, fonts, "あい。", true),
+                LineWidth(engine, fonts, "あい。", false),
+                "a closing mark at a line end kept its blank right half");
+            Assert.Less(LineWidth(engine, fonts, "「あい", true),
+                LineWidth(engine, fonts, "「あい", false),
+                "an opening mark at a line start kept its blank left half");
+
+            // And the rule reaches only the edges: the same mark in the middle
+            // of a line, with letters either side, keeps its full width.
+            Assert.AreEqual(LineWidth(engine, fonts, "あ。い", false),
+                LineWidth(engine, fonts, "あ。い", true), 0.001f,
+                "a mark in the middle of a line was compressed by the line-edge rule");
+        }
+
+        [Test]
+        public void LineEdgePunctuation_DoesNotStackWithTheAdjacencyRule()
+        {
+            // A mark has one blank half to surrender. A 」 that is both
+            // preceded by another closing mark *and* last on its line gives up
+            // half an em, not a whole one — the two halves of the rule are a
+            // maximum, not a sum, and adding them would pull the last glyph
+            // into the one before it.
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            float edgeOnly = LineWidth(engine, fonts, "あ」", false)
+                           - LineWidth(engine, fonts, "あ」", true);
+            float both = LineWidth(engine, fonts, "あ」」", false)
+                       - LineWidth(engine, fonts, "あ」」", true);
+
+            Assert.Greater(edgeOnly, 0f, "the line-end rule gave up nothing");
+            Assert.AreEqual(edgeOnly, both, 0.001f,
+                "a mark at a line end that was already compressed for adjacency " +
+                "gave up its half twice");
+        }
+
+        [Test]
+        public void LineEdgeCompression_KeepsAWordOnTheLineItBelongsOn()
+        {
+            // The payoff, and the reason this belongs in the wrapper rather
+            // than in a cosmetic pass afterwards: the half em a 。 does not
+            // need at a line end is half an em the next character can have.
+            // Measured against the box the text actually needs, so the test
+            // does not depend on the metrics of any particular face.
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+
+            float uncompressed = LineWidth(engine, fonts, "あ。", false);
+            float mark = uncompressed - LineWidth(engine, fonts, "あ", false);
+
+            int Lines(bool compress)
+            {
+                var settings = TextLayoutSettings.Default(fonts, 32f);
+                settings.Wrap = TextWrap.Wrap;
+                settings.PunctuationCompression = compress;
+                // Room for everything but the mark's blank half.
+                settings.MaxWidth = uncompressed - mark * 0.5f + 0.1f;
+                var result = new TextLayoutResult();
+                engine.Layout("あ。", settings, result);
+                return result.Lines.Count;
+            }
+
+            Assert.AreEqual(2, Lines(false), "the box was not the one this test needs");
+            Assert.AreEqual(1, Lines(true),
+                "the wrapper still counted a blank half nothing would be drawn in");
         }
 
         // ----------------------------------------------------- Korean particles
@@ -580,13 +760,59 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void Locale_SelectsTheRegionalForm()
+        {
+            // The strong half of the claim, and the one no real-world test face
+            // could carry: 直 is one codepoint whose correct shape differs
+            // between Japanese and Chinese readers, and OpenType locl is how a
+            // font offers both. LoclRegional.ttf is authored for this — the
+            // regional forms are not in its cmap at all, so the only way to
+            // reach them is for the language tag to have driven the feature.
+            using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LoclFontPath)));
+            using var shaper = new Shaper();
+
+            uint Shape(string language)
+            {
+                var glyphs = new List<ShapedGlyph>();
+                shaper.Shape(font, "直", 0, 1, Shaper.Direction.LeftToRight, glyphs, language);
+                Assert.AreEqual(1, glyphs.Count);
+                return glyphs[0].GlyphId;
+            }
+
+            uint neutral = Shape(null);
+            uint japanese = Shape("ja");
+            uint chinese = Shape("zh-Hans");
+
+            Assert.AreNotEqual(neutral, japanese,
+                "a Japanese label did not get the Japanese form");
+            Assert.AreNotEqual(neutral, chinese,
+                "a Chinese label did not get the Chinese form");
+            Assert.AreNotEqual(japanese, chinese,
+                "both locales got the same glyph — the feature ran, but not per language");
+
+            // A locale the feature says nothing about falls back to the default
+            // form rather than to whichever regional one happens to be first.
+            Assert.AreEqual(neutral, Shape("ko"));
+            Assert.AreEqual(neutral, Shape("zh-Hant"));
+
+            // And the feature reaches only the character it names. 一 is Han in
+            // the same script with no locl rule; a tag that moved it would mean
+            // the language was being applied to the run rather than to the
+            // substitution the font asked for.
+            var plain = new List<ShapedGlyph>();
+            var tagged = new List<ShapedGlyph>();
+            shaper.Shape(font, "一", 0, 1, Shaper.Direction.LeftToRight, plain, null);
+            shaper.Shape(font, "一", 0, 1, Shaper.Direction.LeftToRight, tagged, "ja");
+            Assert.AreEqual(plain[0].GlyphId, tagged[0].GlyphId,
+                "the locale changed a character the font has no regional form for");
+        }
+
+        [Test]
         public void Locale_ReachesShaping()
         {
-            // The tag drives OpenType locl, which is how one Han codepoint
-            // draws differently for a Japanese reader and a Chinese one. The
-            // test faces have no locl table, so what is checked is that passing
-            // a language changes nothing it should not — a wrong tag must not
-            // corrupt ordinary text.
+            // The other half: a tag must not corrupt text it has no opinion
+            // about. Ordinary Latin in a face with no locl table at all is the
+            // case where a language tag can only do harm.
             using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
             using var shaper = new Shaper();
 

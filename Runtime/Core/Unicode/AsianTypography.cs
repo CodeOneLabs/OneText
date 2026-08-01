@@ -135,11 +135,11 @@ namespace HappyText.Unicode
         /// one from the bug tracker — has no legal break anywhere inside it, so
         /// every opportunity goes; the wrapper then falls through to its
         /// emergency grapheme-cluster break and the line is overfull rather
-        /// than lost. That is the right trade (bad typography beats missing
-        /// text) and it is worth being explicit that the emergency path does
-        /// not consult kinsoku: an unbreakable run does get broken at a
-        /// forbidden character, because the alternative is a line that never
-        /// ends.
+        /// than lost. That is the right trade — bad typography beats missing
+        /// text. The emergency path does consult kinsoku, but only as a
+        /// preference: given two cluster boundaries that both fit it takes the
+        /// legal one, and given none it breaks at a forbidden character anyway,
+        /// because the alternative is a line that never ends.
         /// </summary>
         public static void ApplyKinsoku(string text, LineBreaker.Opportunity[] opportunities,
             Kinsoku severity)
@@ -205,6 +205,13 @@ namespace HappyText.Unicode
         /// solid, two of them in a row leave a full em of white space in the
         /// middle of a sentence — which is what makes CJK text look merely
         /// rendered rather than typeset.
+        ///
+        /// This is the adjacency half of the rule, which is all that can be
+        /// decided before the text is broken into lines. The line-edge half is
+        /// <see cref="CompressionAtLineStart"/> and
+        /// <see cref="CompressionAtLineEnd"/>; a mark subject to both gives up
+        /// half an em once, not twice, because half an em is all the blank it
+        /// has.
         /// </summary>
         public static float CompressionFor(char previous, char current, char next)
         {
@@ -223,6 +230,27 @@ namespace HappyText.Unicode
 
             return 0f;
         }
+
+        /// <summary>
+        /// How much a mark gives up because it is the first character of a
+        /// line — 行頭の約物.
+        ///
+        /// An opening bracket at a line start puts its blank left half against
+        /// the margin, where it reads as an indent nobody asked for: the line
+        /// begins half an em short of every other line in the paragraph. The
+        /// spec's answer is that the mark surrenders that half and the line
+        /// starts flush.
+        /// </summary>
+        public static float CompressionAtLineStart(char c) => In(OpeningPunctuation, c) ? 0.5f : 0f;
+
+        /// <summary>
+        /// How much a mark gives up because it is the last character of a line
+        /// — 行末の約物. A 。 or a closing bracket has its blank on the right,
+        /// which at a line end is invisible white space between the text and
+        /// the margin — and, worse, half an em of width the wrapper counted, so
+        /// it can push the next word to the following line for nothing.
+        /// </summary>
+        public static float CompressionAtLineEnd(char c) => In(ClosingPunctuation, c) ? 0.5f : 0f;
 
         /// <summary>True for full-width marks whose ink sits in the right half.</summary>
         public static bool IsOpeningPunctuation(char c) => In(OpeningPunctuation, c);

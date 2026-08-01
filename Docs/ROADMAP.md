@@ -34,10 +34,12 @@ overflow, and an outline extractor whose callback state was shared between
 threads — are fixed.
 
 Known gaps, honestly: natives now ship for every platform but WebGL, though
-only macOS has actually been run; no rich text, sprites or emoji; single-channel SDF rounds
-sharp junction corners (MSDF is the cure); Thai and its neighbours shape
-correctly but wrap in the wrong places (dictionary line breaking is missing);
-and the input field has never been tested against a real IME.
+only macOS has actually been run; single-channel SDF rounds sharp junction
+corners (MSDF is the cure); Thai and its neighbours now break by dictionary,
+but only against the ~90-word starter list we ship — correct Thai wrapping
+means loading ICU's ~200 KB dictionary, which is an M11 option rather than
+something the package does for you today; and the input field has never been
+tested against a real IME.
 
 ## What the field research says (2026-08-02)
 
@@ -501,7 +503,7 @@ the order somebody listed fonts in), kinsoku with four severities, Korean word
 wrap as a per-locale rule rather than a global toggle, punctuation compression,
 the CJK–Latin quarter-em gap, dictionary line breaking, and the josa tag.
 
-Two notes on where the lines were drawn.
+Three notes on where the lines were drawn.
 
 **Dictionary data is separable.** `WordList` takes ICU's newline-separated
 format unmodified, so their ~200 KB Thai dictionary drops straight in, and
@@ -510,16 +512,45 @@ because the honest failure of a dictionary breaker is not a crash, it is
 wrapping that is subtly wrong in a language nobody on the team reads. What
 ships built in is a starter list of about ninety common Thai words: enough that
 Thai wraps better than not at all out of the box, and not a substitute for the
-real thing. A project shipping Thai should load ICU's.
+real thing. A project shipping Thai should load ICU's — and M11's
+Dictionaries tab is where that becomes one drop with a coverage number
+beside it, rather than a paragraph in this file.
 
-**Not everything landed.** Punctuation compression is applied at shaping time,
-before line edges exist, so the half-width a mark should give up *at a line
-edge* is not implemented — only the adjacent-pair rule is. `locl` is passed to
-HarfBuzz but no test face has a `locl` table, so what is verified is that a
-language tag does not corrupt ordinary text, not that it selects regional
-forms. And the emergency line break ignores kinsoku, so a run of forbidden
-characters wider than the box does break at a forbidden character: an overfull
-line beats a line that never ends, but it is a rule with an exception.
+**The three that shipped late.** The milestone closed with three gaps, and
+they are closed now. All three were the same shape — a rule implemented where
+it was convenient rather than where it was decidable.
+
+*Punctuation compression at a line edge.* The rule was applied at shaping
+time, before lines exist, so only the adjacent-pair half of 約物詰め was in:
+a 。 last on a line kept the blank right half nobody would see, and — worse —
+the wrapper counted that half, so an invisible gap could push the next
+character to the next line. The line-edge half needs the wrapper to know the
+give *before* it picks the edge, so both edges are now costed per character
+during measurement and subtracted from each candidate line; the same function
+applies it to the glyphs, because a width measured one way and drawn another
+is the bug this engine keeps not having. The two halves are a maximum, not a
+sum: a mark has one blank half to surrender. Right-to-left runs are left
+alone, where logically-first is visually-last and the specs are not speaking.
+
+*A test face with a `locl` table.* `locl` was passed to HarfBuzz, but every
+test font is a real-world face without one, so the suite could only show that
+a language tag does no harm. `Tests/Fonts/LoclRegional.ttf` is authored for
+it, like the CFF face before it: 直 has a Japanese and a Chinese form, neither
+reachable through the cmap, so the only way a test can produce one is for the
+tag to have driven the feature. 一 sits beside it as the control — Han, same
+script, no rule — because the failure worth catching is a language applied to
+the whole run instead of to the substitution the font asked for.
+
+*Kinsoku on the emergency break.* The emergency path never asked, so a 。 one
+character past the box start became a line start through the one route the
+tailoring did not cover. It now walks the break back to a legal boundary,
+which is 追い出し. The interesting part is the bound: TMP's famous ！！！！ bug is
+an unbounded walk losing the line, and a fixed cap would be a magic number in
+a milestone whose whole claim is that its rules are published ones. The bound
+is push-out's own purpose — give up width only when the line you push onto can
+end legally inside the box. A run of forbidden marks wider than the box buys
+nothing by moving, so it does not move, and the tracker's case behaves exactly
+as it did.
 
 **The josa tag resolves at parse time**, which is the whole reason it is a tag
 and not just a formatter. A formatter is a C# call, and a C# call cannot help a
@@ -579,7 +610,8 @@ are strongest on.
 
 ## M11 — The Hub
 
-One editor window — Fonts, Styles, Charsets, Atlas, Doctor — because TMP's
+One editor window — Fonts, Styles, Charsets, Dictionaries, Atlas, Doctor —
+because TMP's
 lesson is that features scattered across Project Settings, asset inspectors
 and context menus effectively do not exist. Every tab pairs a view with the
 one action that view makes obvious.
@@ -591,6 +623,23 @@ one action that view makes obvious.
   tables as they change. A game's real characters live in its string
   tables, not its scenes, and this one output feeds prewarm and subsetting
   alike.
+- **Dictionaries, as an option you can see.** M10 left Thai correct in
+  mechanism and thin in data: the trie, the segmenter and the ICU file
+  format all work, but what ships built in is ~90 words. The Hub gains a
+  **Dictionaries** tab that closes that with one drop: point it at ICU's
+  `thaidict.txt` (~200 KB, permissively licensed — likewise Lao, Khmer and
+  Burmese), and it imports the file as a package asset, registers it for
+  the script at load, and reports `WordList.Coverage()` against a sample of
+  the project's own strings before and after. The number is the point — a
+  dictionary breaker fails by wrapping subtly wrong in a language nobody on
+  the team reads, so "94% → 99.2%" is the only honest way to tell a Korean
+  or Western team that their Thai build is fine. It stays an option, not a
+  default: we are not vendoring 200 KB into every project that never ships
+  Thai, and the licence notice belongs to the project that opts in. Doctor
+  flags the other half — a locale whose strings need a dictionary that was
+  never installed fails the check rather than shipping quietly wrong.
+  Nothing at runtime changes; `DictionaryLineBreaker.SetWordList` already
+  takes the file today, and this is the tab that makes people find it.
 - **The atlas as a pie, with a button.** Live occupancy in play mode,
   split three ways: prewarmed, baked at runtime, free — plus the eviction
   heatmap that answers "what budget does my game need" from ten minutes of
