@@ -38,7 +38,28 @@ namespace HappyText
         /// 0.1 px is another ~15% faster and multiplies those differences by
         /// eight, which is the wrong side of the trade for text.
         /// </summary>
-        public static float FlatnessPixels = 0.05f;
+        public static float FlatnessPixels
+        {
+            get => _flatnessPixels;
+            set
+            {
+                if (value == _flatnessPixels) return;
+                _flatnessPixels = value;
+                Generation++;
+            }
+        }
+
+        /// <summary>
+        /// Counts changes to the settings that decide an outline's shape.
+        ///
+        /// Tiles baked at one tolerance and tiles baked at another are not
+        /// interchangeable, so the atlas keys entries by this: raising the
+        /// tolerance mid-session leaves the old tiles to age out of the cache
+        /// instead of mixing two flattenings in one atlas.
+        /// </summary>
+        public static int Generation { get; private set; }
+
+        private static float _flatnessPixels = 0.05f;
 
         private const int MaxCurveSegments = 24;
 
@@ -155,8 +176,8 @@ namespace HappyText
         {
             if (_pixelsPerUnit <= 0f) return DefaultCurveSegments;
             float errorPixels = errorUnits * _pixelsPerUnit;
-            if (errorPixels <= FlatnessPixels) return 1;
-            int steps = Mathf.CeilToInt(Mathf.Sqrt(errorPixels / FlatnessPixels));
+            if (errorPixels <= _flatnessPixels) return 1;
+            int steps = Mathf.CeilToInt(Mathf.Sqrt(errorPixels / _flatnessPixels));
             return Mathf.Clamp(steps, 1, MaxCurveSegments);
         }
 

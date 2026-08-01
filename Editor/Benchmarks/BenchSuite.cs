@@ -54,16 +54,20 @@ namespace HappyText.Benchmarks
 
             double totalMs = 0;
             foreach (var sample in run.Samples) totalMs += sample.Milliseconds;
-            double accounted = AtlasDiagnostics.Ms(AtlasDiagnostics.OutlineTicks +
-                AtlasDiagnostics.RasterizeTicks + AtlasDiagnostics.CopyTicks +
-                AtlasDiagnostics.UploadTicks);
+            double glyphMs = AtlasDiagnostics.Ms(AtlasDiagnostics.OutlineTicks +
+                AtlasDiagnostics.RasterizeTicks + AtlasDiagnostics.CopyTicks);
+            double layoutMs = AtlasDiagnostics.Ms(AtlasDiagnostics.LayoutTicks);
+            double rebuildMs = AtlasDiagnostics.Ms(AtlasDiagnostics.RebuildTicks);
+            double uploadMs = AtlasDiagnostics.Ms(AtlasDiagnostics.UploadTicks);
 
             Debug.Log($"[breakdown] C2 over {frames} frames: {totalMs:F0} ms total " +
                 $"({totalMs / frames * 1000:F0} us/frame, median {run.Median * 1000:F0} us, " +
                 $"p99 {run.P99 * 1000:F0} us)\n" +
                 $"[breakdown] {AtlasDiagnostics.Report(frames)}\n" +
-                $"[breakdown] accounted {accounted:F0} ms of {totalMs:F0} ms " +
-                $"({accounted / totalMs:P0}); the rest is layout, shaping and mesh building");
+                $"[breakdown] inside the rebuild ({rebuildMs:F0} ms): layout+shape {layoutMs:F0} ms, " +
+                $"glyph baking {glyphMs:F0} ms, mesh {rebuildMs - layoutMs - glyphMs:F0} ms; " +
+                $"outside it: upload {uploadMs:F0} ms, " +
+                $"canvas and scene {totalMs - rebuildMs - uploadMs:F0} ms of {totalMs:F0} ms");
         }
 
         /// <summary>

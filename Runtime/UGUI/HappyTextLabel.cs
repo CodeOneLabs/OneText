@@ -483,10 +483,25 @@ namespace HappyText.UGUI
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
+            long startedAt = AtlasDiagnostics.Now;
+            try { PopulateMesh(vh); }
+            finally
+            {
+                AtlasDiagnostics.Add(ref AtlasDiagnostics.RebuildTicks, startedAt);
+                if (AtlasDiagnostics.Enabled) AtlasDiagnostics.RebuildCount++;
+            }
+        }
+
+        private void PopulateMesh(VertexHelper vh)
+        {
             vh.Clear();
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
+            long layoutStartedAt = AtlasDiagnostics.Now;
             EnsureLayout();
+            AtlasDiagnostics.Add(ref AtlasDiagnostics.LayoutTicks, layoutStartedAt);
+            if (AtlasDiagnostics.Enabled) AtlasDiagnostics.LayoutCount++;
+
             int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
             var color32 = (Color32)color;
             // Fetched per rebuild, not cached: changing the atlas budget in

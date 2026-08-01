@@ -171,6 +171,7 @@ namespace HappyText
             private readonly long _id; // glyph id, or a cluster hash (top bit set)
             private readonly int _ppem;
             private readonly int _generation; // variable-font instance
+            private readonly int _outline;    // flattening tolerance in force when baked
 
             public Key(FontData font, long id, int ppem)
             {
@@ -178,12 +179,14 @@ namespace HappyText
                 _id = id;
                 _ppem = ppem;
                 _generation = font.Generation;
+                _outline = OutlineExtractor.Generation;
             }
 
             public bool Equals(Key o) => _font == o._font && _id == o._id &&
-                _ppem == o._ppem && _generation == o._generation;
+                _ppem == o._ppem && _generation == o._generation && _outline == o._outline;
 
-            public override int GetHashCode() => HashCode.Combine(_font, _id, _ppem, _generation);
+            public override int GetHashCode() =>
+                HashCode.Combine(_font, _id, _ppem, _generation, _outline);
         }
 
         private sealed class Entry

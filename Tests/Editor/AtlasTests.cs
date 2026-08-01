@@ -38,6 +38,39 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void ChangingFlatness_RebakesInsteadOfMixingTolerances()
+        {
+            // A tile flattened at one tolerance and a tile flattened at another
+            // are different pictures of the same glyph. Serving one where the
+            // other is expected is the inconsistency the ppem buckets exist to
+            // prevent, so the tolerance has to be part of the cache key.
+            using var font = LoadFont(LatinFontPath);
+            using var atlas = new GlyphAtlas(
+                new GlyphAtlasSettings { TextureSize = 512, LayerCount = 1 });
+            var ids = GlyphsOf(font, "ABC");
+
+            float previous = OutlineExtractor.FlatnessPixels;
+            try
+            {
+                foreach (uint id in ids) atlas.GetOrAdd(font, id, 32f);
+                int baked = atlas.GetStats().TileCount;
+                Assert.AreEqual(ids.Count, baked);
+
+                foreach (uint id in ids) atlas.GetOrAdd(font, id, 32f);
+                Assert.AreEqual(baked, atlas.GetStats().TileCount, "same tolerance must hit the cache");
+
+                OutlineExtractor.FlatnessPixels = 0.4f;
+                foreach (uint id in ids) atlas.GetOrAdd(font, id, 32f);
+                Assert.AreEqual(baked * 2, atlas.GetStats().TileCount,
+                    "a coarser tolerance must bake new tiles, not reuse the old ones");
+            }
+            finally
+            {
+                OutlineExtractor.FlatnessPixels = previous;
+            }
+        }
+
+        [Test]
         public void Settings_AreHonoured_AndValidated()
         {
             var wanted = new GlyphAtlasSettings { TextureSize = 300, LayerCount = 2 }.Validated();

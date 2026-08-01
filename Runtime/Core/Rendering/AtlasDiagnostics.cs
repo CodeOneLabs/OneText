@@ -14,6 +14,8 @@ namespace HappyText
     {
         public static bool Enabled;
 
+        public static long RebuildTicks, RebuildCount;
+        public static long LayoutTicks, LayoutCount;
         public static long OutlineTicks, OutlineCount;
         public static long RasterizeTicks, RasterizeCount, RasterizedPixels, DispatchCount;
         public static long UploadTicks, UploadCount, UploadedTiles;
@@ -29,6 +31,8 @@ namespace HappyText
 
         public static void Reset()
         {
+            RebuildTicks = RebuildCount = 0;
+            LayoutTicks = LayoutCount = 0;
             OutlineTicks = OutlineCount = 0;
             RasterizeTicks = RasterizeCount = RasterizedPixels = DispatchCount = 0;
             UploadTicks = UploadCount = UploadedTiles = 0;
@@ -41,6 +45,10 @@ namespace HappyText
         {
             double perFrame(long ticks) => frames > 0 ? Ms(ticks) / frames : 0;
             return
+                $"rebuilds {RebuildCount:n0} ({(frames > 0 ? RebuildCount / (double)frames : 0):F1} labels/frame, " +
+                $"{Ms(RebuildTicks):F1} ms, {perFrame(RebuildTicks) * 1000:F0} us/frame); " +
+                $"layout+shape {Ms(LayoutTicks):F1} ms ({perFrame(LayoutTicks) * 1000:F0} us/frame, " +
+                $"{(LayoutCount > 0 ? Ms(LayoutTicks) * 1000 / LayoutCount : 0):F0} us/call); " +
                 $"outline {Ms(OutlineTicks):F1} ms total ({perFrame(OutlineTicks) * 1000:F0} us/frame, " +
                 $"{OutlineCount:n0} glyphs); " +
                 $"rasterize {Ms(RasterizeTicks):F1} ms ({perFrame(RasterizeTicks) * 1000:F0} us/frame, " +
