@@ -21,10 +21,56 @@ namespace HappyText
         private static int s_references;
 
         /// <summary>The shared atlas, creating it on first use.</summary>
-        public static GlyphAtlas Atlas => s_atlas ??= Create();
+        public static GlyphAtlas Atlas
+        {
+            get
+            {
+                DiscardIfUnusable();
+                return s_atlas ??= Create();
+            }
+        }
 
         /// <summary>True when an atlas exists — asking does not create one.</summary>
-        public static bool Exists => s_atlas != null;
+        public static bool Exists => s_atlas != null && s_atlas.IsUsable;
+
+        /// <summary>
+        /// Drops state that belongs to the previous play session. With Domain
+        /// Reload off these statics survive it; the engine objects they point at
+        /// do not necessarily, and a shared atlas whose texture has been
+        /// destroyed draws nothing at all.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetForPlaySession() => DiscardIfUnusable();
+
+        /// <summary>
+        /// Lets go of an atlas whose texture has been destroyed underneath it.
+        ///
+        /// The material is the subtle half. It is <c>HideAndDontSave</c>, so it
+        /// outlives whatever killed the texture, and it holds <c>_GlyphTex</c>
+        /// — meaning a replacement atlas alone would leave every label batching
+        /// against the dead texture, which is the blank text this check exists
+        /// to prevent. Repointing it is deferred to <see cref="Create"/>'s
+        /// caller through <see cref="Rebind"/>: the material getter builds a
+        /// material against whatever atlas exists at the time, so the two only
+        /// need reconciling when the atlas changes after the material was made.
+        /// </summary>
+        private static void DiscardIfUnusable()
+        {
+            if (s_atlas == null || s_atlas.IsUsable) return;
+
+            // Dispose, not drop: the atlas owns staging textures that are
+            // themselves DontSave, and nothing else will ever destroy them.
+            s_atlas.Dispose();
+            s_atlas = null;
+            if (s_references > 0) Rebind(Create());
+        }
+
+        /// <summary>Points the shared material at a newly built atlas.</summary>
+        private static void Rebind(GlyphAtlas atlas)
+        {
+            if (s_material != null && atlas != null)
+                s_material.SetTexture("_GlyphTex", atlas.Texture);
+        }
 
         private static GlyphAtlas Create()
         {
@@ -64,8 +110,7 @@ namespace HappyText
             s_atlas = null;
             if (s_references == 0) return;
 
-            var rebuilt = Create();
-            if (s_material != null) s_material.SetTexture("_GlyphTex", rebuilt.Texture);
+            Rebind(Create());
         }
 
         /// <summary>

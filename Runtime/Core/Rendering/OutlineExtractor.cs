@@ -50,8 +50,11 @@ namespace HappyText
     /// flattens Béziers into polylines. No FreeType needed for unhinted
     /// outlines of TrueType/CFF fonts.
     ///
-    /// M1 scope: main-thread only (static callback state). The M2 atlas
-    /// pipeline will replace this with per-thread native draw sessions.
+    /// Safe to call from several threads at once, provided each thread passes a
+    /// <see cref="FontData"/> of its own (see <c>FontData.ForCurrentThread</c>):
+    /// the callback state below is per thread, and the draw-funcs object is
+    /// written once and only read after that. Rasterization is a separate
+    /// question — it writes into the atlas, which is main-thread.
     /// </summary>
     public static class OutlineExtractor
     {
@@ -104,12 +107,21 @@ namespace HappyText
         /// </summary>
         private const int DefaultCurveSegments = 8;
 
-        private static float _pixelsPerUnit; // 0 = caller did not say
+        // The hb-draw callbacks are static functions with no user-data pointer
+        // wired up, so the outline being built has to live somewhere static —
+        // and static, here, means per thread. Two threads extracting two glyphs
+        // through one set of these fields produce one glyph made of both, and
+        // the symptom is a garbled letter rather than a crash.
+        [ThreadStatic] private static float t_pixelsPerUnit; // 0 = caller did not say
+        [ThreadStatic] private static GlyphOutline t_current;
+        [ThreadStatic] private static List<Vector2> t_contour;
+        [ThreadStatic] private static Vector2 t_pen;
 
-        private static IntPtr _dfuncs;
-        private static GlyphOutline _current;
-        private static List<Vector2> _contour;
-        private static Vector2 _pen;
+        // The draw-funcs object is shared: it is written once and only read
+        // afterwards, which is the same bargain HarfBuzz strikes for an
+        // immutable face.
+        private static IntPtr s_dfuncs;
+        private static readonly object s_dfuncsSync = new object();
 
         // Delegates must be rooted so IL2CPP/Mono never collects the thunks.
         private static readonly HarfBuzzApi.DrawMoveToFunc s_moveTo = MoveTo;
@@ -131,44 +143,60 @@ namespace HappyText
             if (font == null || !font.IsValid) throw new ArgumentException("Invalid font.", nameof(font));
             if (output == null) throw new ArgumentNullException(nameof(output));
 
-            if (_dfuncs == IntPtr.Zero)
-            {
-                _dfuncs = HarfBuzzApi.hb_draw_funcs_create();
-                HarfBuzzApi.hb_draw_funcs_set_move_to_func(_dfuncs, s_moveTo, IntPtr.Zero, IntPtr.Zero);
-                HarfBuzzApi.hb_draw_funcs_set_line_to_func(_dfuncs, s_lineTo, IntPtr.Zero, IntPtr.Zero);
-                HarfBuzzApi.hb_draw_funcs_set_quadratic_to_func(_dfuncs, s_quadTo, IntPtr.Zero, IntPtr.Zero);
-                HarfBuzzApi.hb_draw_funcs_set_cubic_to_func(_dfuncs, s_cubicTo, IntPtr.Zero, IntPtr.Zero);
-                HarfBuzzApi.hb_draw_funcs_set_close_path_func(_dfuncs, s_close, IntPtr.Zero, IntPtr.Zero);
-            }
+            var dfuncs = EnsureDrawFuncs();
 
-            _current = output;
-            _contour = null;
-            _pixelsPerUnit = pixelsPerUnit;
-            HarfBuzzApi.hb_font_draw_glyph(font.Font, glyphId, _dfuncs, IntPtr.Zero);
-            _current = null;
-            _contour = null;
-            _pixelsPerUnit = 0f;
+            t_current = output;
+            t_contour = null;
+            t_pixelsPerUnit = pixelsPerUnit;
+            HarfBuzzApi.hb_font_draw_glyph(font.Font, glyphId, dfuncs, IntPtr.Zero);
+            t_current = null;
+            t_contour = null;
+            t_pixelsPerUnit = 0f;
+        }
+
+        private static IntPtr EnsureDrawFuncs()
+        {
+            // Paired with the Volatile.Write below: the acquire side is what
+            // stops a thread reading the pointer before the callback writes
+            // that configured it.
+            var existing = System.Threading.Volatile.Read(ref s_dfuncs);
+            if (existing != IntPtr.Zero) return existing;
+
+            lock (s_dfuncsSync)
+            {
+                if (s_dfuncs != IntPtr.Zero) return s_dfuncs;
+                var dfuncs = HarfBuzzApi.hb_draw_funcs_create();
+                HarfBuzzApi.hb_draw_funcs_set_move_to_func(dfuncs, s_moveTo, IntPtr.Zero, IntPtr.Zero);
+                HarfBuzzApi.hb_draw_funcs_set_line_to_func(dfuncs, s_lineTo, IntPtr.Zero, IntPtr.Zero);
+                HarfBuzzApi.hb_draw_funcs_set_quadratic_to_func(dfuncs, s_quadTo, IntPtr.Zero, IntPtr.Zero);
+                HarfBuzzApi.hb_draw_funcs_set_cubic_to_func(dfuncs, s_cubicTo, IntPtr.Zero, IntPtr.Zero);
+                HarfBuzzApi.hb_draw_funcs_set_close_path_func(dfuncs, s_close, IntPtr.Zero, IntPtr.Zero);
+                // Published only once fully built: another thread must never see
+                // a half-configured object through the unlocked fast path above.
+                System.Threading.Volatile.Write(ref s_dfuncs, dfuncs);
+                return dfuncs;
+            }
         }
 
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawMoveToFunc))]
         private static void MoveTo(IntPtr d, IntPtr dd, IntPtr st, float x, float y, IntPtr u)
         {
-            _contour = _current.BeginContour();
-            _pen = new Vector2(x, y);
-            _contour.Add(_pen);
+            t_contour = t_current.BeginContour();
+            t_pen = new Vector2(x, y);
+            t_contour.Add(t_pen);
         }
 
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawLineToFunc))]
         private static void LineTo(IntPtr d, IntPtr dd, IntPtr st, float x, float y, IntPtr u)
         {
-            _pen = new Vector2(x, y);
-            _contour.Add(_pen);
+            t_pen = new Vector2(x, y);
+            t_contour.Add(t_pen);
         }
 
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawQuadraticToFunc))]
         private static void QuadTo(IntPtr d, IntPtr dd, IntPtr st, float cx, float cy, float x, float y, IntPtr u)
         {
-            var p0 = _pen;
+            var p0 = t_pen;
             var c = new Vector2(cx, cy);
             var p1 = new Vector2(x, y);
             // Chord error of a quadratic split into n pieces is |P0-2C+P1|/(8n²).
@@ -177,15 +205,15 @@ namespace HappyText
             {
                 float t = i / (float)steps;
                 float s = 1f - t;
-                _contour.Add(s * s * p0 + 2f * s * t * c + t * t * p1);
+                t_contour.Add(s * s * p0 + 2f * s * t * c + t * t * p1);
             }
-            _pen = p1;
+            t_pen = p1;
         }
 
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawCubicToFunc))]
         private static void CubicTo(IntPtr d, IntPtr dd, IntPtr st, float c1x, float c1y, float c2x, float c2y, float x, float y, IntPtr u)
         {
-            var p0 = _pen;
+            var p0 = t_pen;
             var c1 = new Vector2(c1x, c1y);
             var c2 = new Vector2(c2x, c2y);
             var p1 = new Vector2(x, y);
@@ -196,9 +224,9 @@ namespace HappyText
             {
                 float t = i / (float)steps;
                 float s = 1f - t;
-                _contour.Add(s * s * s * p0 + 3f * s * s * t * c1 + 3f * s * t * t * c2 + t * t * t * p1);
+                t_contour.Add(s * s * s * p0 + 3f * s * s * t * c1 + 3f * s * t * t * c2 + t * t * t * p1);
             }
-            _pen = p1;
+            t_pen = p1;
         }
 
         /// <summary>
@@ -208,8 +236,8 @@ namespace HappyText
         /// </summary>
         private static int StepsFor(float errorUnits)
         {
-            if (_pixelsPerUnit <= 0f) return DefaultCurveSegments;
-            float errorPixels = errorUnits * _pixelsPerUnit;
+            if (t_pixelsPerUnit <= 0f) return DefaultCurveSegments;
+            float errorPixels = errorUnits * t_pixelsPerUnit;
             if (errorPixels <= _flatnessPixels) return 1;
             int steps = Mathf.CeilToInt(Mathf.Sqrt(errorPixels / _flatnessPixels));
             return Mathf.Clamp(steps, 1, MaxCurveSegments);
@@ -218,8 +246,8 @@ namespace HappyText
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawClosePathFunc))]
         private static void ClosePath(IntPtr d, IntPtr dd, IntPtr st, IntPtr u)
         {
-            if (_contour != null && _contour.Count > 0)
-                _contour.Add(_contour[0]);
+            if (t_contour != null && t_contour.Count > 0)
+                t_contour.Add(t_contour[0]);
         }
     }
 }

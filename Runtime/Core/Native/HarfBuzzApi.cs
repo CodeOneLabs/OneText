@@ -37,6 +37,12 @@ namespace HappyText.Native
         internal static extern uint hb_face_get_upem(IntPtr face);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_face_make_immutable(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_face_is_immutable(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern IntPtr hb_font_create(IntPtr face);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

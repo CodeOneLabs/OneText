@@ -84,6 +84,15 @@ namespace HappyText
         public int Compactions;
         public int ShelfCount;
 
+        /// <summary>
+        /// Tiles that found no room even after compaction and eviction — one
+        /// frame asked for more than the atlas holds. They are not cached as
+        /// failures, so they come back on a later frame; a non-zero count means
+        /// the budget is too small for the working set, not that glyphs are
+        /// permanently gone.
+        /// </summary>
+        public int Drops;
+
         /// <summary>Uploads that carried only the changed tiles.</summary>
         public int PartialUploads;
 
@@ -131,6 +140,15 @@ namespace HappyText
         private readonly int _layerCount;
 
         public Texture2DArray Texture { get; }
+
+        /// <summary>
+        /// False once the backing texture has been destroyed out from under
+        /// this instance — which only happens when a managed reference outlives
+        /// the engine object, i.e. a play session boundary with Domain Reload
+        /// off. Everything else about the atlas still looks healthy at that
+        /// point, so this is the only cheap way to notice.
+        /// </summary>
+        public bool IsUsable => Texture != null;
 
         /// <summary>The size and layer count this atlas was created with.</summary>
         public GlyphAtlasSettings Settings =>
@@ -226,7 +244,8 @@ namespace HappyText
         private long _useStamp;
         private long _flushStamp;
         private long _usedPixels;
-        private int _evictions, _compactions;
+        private int _evictions, _compactions, _drops;
+        private bool _reportedOverflow;
         private int _partialUploads, _fullUploads;
         private bool _dirty;
         private bool _compactedSinceFlush;
@@ -246,6 +265,13 @@ namespace HappyText
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 name = "HappyText Glyph Atlas",
+                // Not cosmetic. Without DontSave, a texture created during a
+                // play session is destroyed when that session ends — and with
+                // Domain Reload disabled the managed GlyphAtlas holding it
+                // survives, so the next session draws every glyph from a
+                // destroyed texture. That is the blank-text-on-second-play bug,
+                // and it is invisible with Domain Reload on.
+                hideFlags = HideFlags.HideAndDontSave,
             };
 
             for (int layer = 0; layer < _layerCount; layer++)
@@ -270,6 +296,7 @@ namespace HappyText
                 Evictions = _evictions,
                 Compactions = _compactions,
                 ShelfCount = shelves,
+                Drops = _drops,
                 PartialUploads = _partialUploads,
                 FullUploads = _fullUploads,
             };
@@ -474,11 +501,22 @@ namespace HappyText
 
             if (!Allocate(raster.Width, raster.Height, out int layer, out int x, out int y, out int shelfIndex))
             {
-                Debug.LogError($"HappyText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit " +
-                    $"a {Settings} atlas. Raise the atlas budget in Project Settings > HappyText.");
-                var missing = new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
-                _entries[key] = new Entry { Key = key, Location = missing };
-                return missing;
+                // Deliberately NOT cached. A frame that asks for more tiles than
+                // the atlas holds is a transient condition — the tiles that lost
+                // the race are wanted again next frame, when the ones that beat
+                // them are no longer pinned. Caching the failure would turn
+                // "this frame was too crowded" into "this glyph is blank for the
+                // rest of the session", which is the failure mode where a
+                // character silently disappears and never comes back.
+                _drops++;
+                if (!_reportedOverflow)
+                {
+                    _reportedOverflow = true;
+                    Debug.LogError($"HappyText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit " +
+                        $"a {Settings} atlas. Raise the atlas budget in Project Settings > HappyText. " +
+                        "(Further overflow this session is counted in GlyphAtlasStats.Drops, not logged.)");
+                }
+                return new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
             }
 
             var entry = new Entry

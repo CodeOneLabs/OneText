@@ -233,7 +233,17 @@ namespace HappyText
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleaseBuffers;
 #endif
 
+        // With Domain Reload disabled this method runs once per play session
+        // while the statics survive between them, so the subscription would
+        // stack up — and so would anything else done here unconditionally.
+        // Releasing first is not merely tidy: buffers left over from the last
+        // session are sized for its high-water mark and belong to no one.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ReleaseOnQuit() => Application.quitting += ReleaseBuffers;
+        private static void ReleaseOnQuit()
+        {
+            ReleaseBuffers();
+            Application.quitting -= ReleaseBuffers;
+            Application.quitting += ReleaseBuffers;
+        }
     }
 }

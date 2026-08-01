@@ -612,6 +612,18 @@ namespace HappyText.UGUI
 
         public int layoutPriority => 0;
 
+#if HAPPYTEXT_UGUI_HAS_MAX_SIZE
+        // uGUI 2.6 added max-size members to ILayoutElement. Implementing them
+        // unconditionally would not compile against older uGUI, and not
+        // implementing them stops the package compiling against newer uGUI —
+        // hence the version define (see HappyText.UGUI.asmdef). A label imposes
+        // no maximum of its own; negative means "not set", as it does for
+        // flexible size.
+        public float maxWidth => -1f;
+
+        public float maxHeight => -1f;
+#endif
+
         private static void EmitQuad(VertexHelper vh, float x, float y, float w, float h,
             Rect uv, int layer, Color32 c)
         {

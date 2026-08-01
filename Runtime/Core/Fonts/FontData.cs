@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using HappyText.Native;
 using UnityEngine;
 
@@ -16,6 +18,32 @@ namespace HappyText
         private GCHandle _bytesHandle;
         // Variant instances borrow the face and blob from the font they came from.
         private bool _ownsFace;
+
+        // Guards the mutable managed state (ink bounds, the clone table). Cheap
+        // and uncontended in the single-threaded case, which is still every
+        // caller today; see ForCurrentThread for why the native side needs more
+        // than a lock.
+        private readonly object _sync = new object();
+
+        // Per-thread handles onto this same parsed face, created on demand and
+        // owned by this instance. Keyed by managed thread id, which the runtime
+        // recycles: a thread pool reuses a bounded set of ids, so the table
+        // stays small. Code that spawns a fresh dedicated thread per unit of
+        // work would grow it without bound — one more reason worker threads
+        // should be pooled.
+        private ConcurrentDictionary<int, FontData> _threadHandles;
+
+        // Handles whose axis settings are out of date. They are not destroyed
+        // on the spot because a worker may be inside hb_shape with one right
+        // now; see SetVariations.
+        private List<FontData> _retiredHandles;
+
+        private FontVariation[] _appliedVariations = Array.Empty<FontVariation>();
+        private readonly int _ownerThread = Thread.CurrentThread.ManagedThreadId;
+
+        // True on a handle that ForCurrentThread produced. A handle belongs to
+        // one thread by construction, so it never sub-leases.
+        private bool _isThreadHandle;
         internal IntPtr Blob { get; private set; }
         internal IntPtr Face { get; private set; }
         internal IntPtr Font { get; private set; }
@@ -57,8 +85,56 @@ namespace HappyText
             data.Font = HarfBuzzApi.hb_font_create(data.Face);
             data.UnitsPerEm = HarfBuzzApi.hb_face_get_upem(data.Face);
             data._ownsFace = true;
+            // HarfBuzz's own rule for sharing: an object may be read from any
+            // number of threads once it can no longer be modified. The face is
+            // the expensive, shared half of a font, and nothing here ever edits
+            // it after load — say so, so concurrent shaping is legal rather than
+            // merely lucky.
+            HarfBuzzApi.hb_face_make_immutable(data.Face);
             data.ReadMetrics();
             return data;
+        }
+
+        /// <summary>
+        /// A handle onto this same face that belongs to the calling thread.
+        ///
+        /// The face is immutable and safe to share; an <c>hb_font_t</c> is not.
+        /// It carries the variation coordinates and a lazily-populated shaping
+        /// cache, so two threads shaping through one handle can read each
+        /// other's axis settings — the failure is not a crash but a word that
+        /// comes out at the wrong weight, in a build, once. Handles are created
+        /// on demand, cached per thread, and disposed with the font that owns
+        /// them; on the thread that loaded the font this returns the font
+        /// itself, so the common single-threaded path allocates nothing.
+        ///
+        /// Variants get their own handles too. A variant is where the axes
+        /// actually live, so it is the instance most likely to be shaped from
+        /// several threads at once — treating it as a leaf would leave the one
+        /// case this exists for unprotected.
+        ///
+        /// The atlas keys tiles by handle, so glyphs baked from a worker thread
+        /// do not share cache entries with the main thread's. That is a cache
+        /// cost, not a correctness one, and it is the reason rasterization
+        /// should stay where the atlas is.
+        /// </summary>
+        public FontData ForCurrentThread()
+        {
+            if (!IsValid) throw new InvalidOperationException("Font is not loaded.");
+            int thread = Thread.CurrentThread.ManagedThreadId;
+            if (thread == _ownerThread || _isThreadHandle) return this;
+
+            // A lock rather than ConcurrentDictionary.GetOrAdd: that factory may
+            // run more than once for the same key under contention, and the
+            // loser's hb_font would leak. This runs once per thread per font.
+            lock (_sync)
+            {
+                _threadHandles ??= new ConcurrentDictionary<int, FontData>();
+                if (_threadHandles.TryGetValue(thread, out var existing)) return existing;
+                var handle = CreateVariant(_appliedVariations);
+                handle._isThreadHandle = true;
+                _threadHandles[thread] = handle;
+                return handle;
+            }
         }
 
         /// <summary>
@@ -136,6 +212,8 @@ namespace HappyText
         public void SetVariations(params FontVariation[] variations)
         {
             if (!IsValid) return;
+            RetireThreadHandles(variations);
+
             unsafe
             {
                 int count = variations?.Length ?? 0;
@@ -144,9 +222,52 @@ namespace HappyText
                     native[i] = new HBVariation { Tag = StringToTag(variations[i].Tag), Value = variations[i].Value };
                 HarfBuzzApi.hb_font_set_variations(Font, native, (uint)count);
             }
-            _inkBounds?.Clear();
+            lock (_sync) _inkBounds?.Clear();
             ReadMetrics();
             Generation++;
+        }
+
+        /// <summary>
+        /// Takes the per-thread handles out of service because the axes are
+        /// changing, and records the new axes for the handles built next.
+        ///
+        /// They are set aside rather than destroyed. A worker may be inside
+        /// <c>hb_shape</c> with one at this very moment, and
+        /// <c>hb_font_destroy</c> under it is a native use-after-free — a crash
+        /// with no managed stack, which is the worst possible way to learn that
+        /// a label changed weight while a background layout was running. They
+        /// cost one small native object each and are freed when the font is.
+        /// </summary>
+        private void RetireThreadHandles(FontVariation[] variations)
+        {
+            lock (_sync)
+            {
+                _appliedVariations = variations != null && variations.Length > 0
+                    ? (FontVariation[])variations.Clone()
+                    : Array.Empty<FontVariation>();
+
+                if (_threadHandles == null) return;
+                _retiredHandles ??= new List<FontData>();
+                foreach (var handle in _threadHandles.Values) _retiredHandles.Add(handle);
+                _threadHandles = null;
+            }
+        }
+
+        private void DisposeThreadHandles()
+        {
+            ConcurrentDictionary<int, FontData> handles;
+            List<FontData> retired;
+            lock (_sync)
+            {
+                handles = _threadHandles;
+                retired = _retiredHandles;
+                _threadHandles = null;
+                _retiredHandles = null;
+            }
+            if (handles != null)
+                foreach (var handle in handles.Values) handle.Dispose();
+            if (retired != null)
+                foreach (var handle in retired) handle.Dispose();
         }
 
         private static uint StringToTag(string tag)
@@ -164,7 +285,11 @@ namespace HappyText
         });
 
         private Dictionary<uint, (Vector2 min, Vector2 max, bool hasInk)> _inkBounds;
-        private static readonly GlyphOutline s_boundsScratch = new GlyphOutline();
+
+        // Per-thread, not shared: the outline walk below writes into it, and two
+        // threads measuring two glyphs through one scratch object produce one
+        // glyph shaped like both.
+        [ThreadStatic] private static GlyphOutline t_boundsScratch;
 
         /// <summary>
         /// Ink bounding box of a glyph in font units (cached). Returns false
@@ -179,14 +304,28 @@ namespace HappyText
         /// </summary>
         public bool TryGetInkBounds(uint glyphId, out Vector2 min, out Vector2 max)
         {
-            _inkBounds ??= new Dictionary<uint, (Vector2, Vector2, bool)>();
-            if (!_inkBounds.TryGetValue(glyphId, out var cached))
+            (Vector2 min, Vector2 max, bool hasInk) cached;
+            lock (_sync)
             {
-                cached = HarfBuzzApi.hb_font_get_glyph_extents(Font, glyphId, out var extents) != 0
-                    ? FromExtents(extents)
-                    : FromOutline(glyphId);
-                _inkBounds[glyphId] = cached;
+                _inkBounds ??= new Dictionary<uint, (Vector2, Vector2, bool)>();
+                if (_inkBounds.TryGetValue(glyphId, out cached))
+                {
+                    min = cached.min;
+                    max = cached.max;
+                    return cached.hasInk;
+                }
             }
+
+            // Measured outside the lock: the outline fallback flattens curves,
+            // which is long enough that holding the lock through it would
+            // serialize every other thread's cache hits behind it. Two threads
+            // racing on the same glyph both measure and agree, so the duplicate
+            // work is the cheaper mistake.
+            cached = HarfBuzzApi.hb_font_get_glyph_extents(Font, glyphId, out var extents) != 0
+                ? FromExtents(extents)
+                : FromOutline(glyphId);
+            lock (_sync) _inkBounds[glyphId] = cached;
+
             min = cached.min;
             max = cached.max;
             return cached.hasInk;
@@ -203,12 +342,13 @@ namespace HappyText
 
         private (Vector2, Vector2, bool) FromOutline(uint glyphId)
         {
-            s_boundsScratch.Clear();
-            OutlineExtractor.Extract(this, glyphId, s_boundsScratch);
+            var scratch = t_boundsScratch ??= new GlyphOutline();
+            scratch.Clear();
+            OutlineExtractor.Extract(this, glyphId, scratch);
             var lo = new Vector2(float.MaxValue, float.MaxValue);
             var hi = new Vector2(float.MinValue, float.MinValue);
             bool hasInk = false;
-            foreach (var contour in s_boundsScratch.Contours)
+            foreach (var contour in scratch.Contours)
             {
                 if (contour.Count < 2) continue;
                 hasInk = true;
@@ -223,6 +363,7 @@ namespace HappyText
 
         public void Dispose()
         {
+            DisposeThreadHandles();
             if (Font != IntPtr.Zero) { HarfBuzzApi.hb_font_destroy(Font); Font = IntPtr.Zero; }
             if (_ownsFace)
             {

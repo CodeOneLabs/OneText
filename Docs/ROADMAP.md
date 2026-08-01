@@ -27,6 +27,11 @@ Layout runs at ~1500 chars/ms, shaping at ~13.5k (Latin) and ~11.6k (Arabic)
 chars/ms. We are ahead everywhere except the first appearance of a glyph,
 where TMP pays the cost offline and we pay it live.
 
+Hardening (below) is done: the five failure classes now have tests, and the
+two live bugs among them — permanently-blanked glyphs after an atlas
+overflow, and an outline extractor whose callback state was shared between
+threads — are fixed.
+
 Known gaps, honestly: natives ship for macOS only, so nobody else can even
 try the package; no rich text, sprites or emoji; single-channel SDF rounds
 sharp junction corners (MSDF is the cure); Thai and its neighbours shape
@@ -99,28 +104,45 @@ failure classes our hardening list and tests are built from.
 
 ## Hardening — before M7
 
-Five failure classes, each taken from a bug the field has already shipped
-fixes for — several of them more than once, which is the useful signal. One
-(the CFF outline path) is already closed; the rest have no test yet. They
-are all in code we already have, they are all the kind that surface as "text
-is blank" or "a character silently disappeared" long after the change that
-caused them, and none of them is a day's work.
+**Done.** Five failure classes, each taken from a bug the field has already
+shipped fixes for — several of them more than once, which is the useful
+signal. They were all in code we already had, and all the kind that surface as
+"text is blank" or "a character silently disappeared" long after the change
+that caused them. Two were live bugs, two were latent traps, one was already
+closed. The tests are the lasting part, and the ones that matter fail on the
+old code — which is the standard they were held to, individually, by
+reintroducing each bug and watching them go red.
 
-1. **Statics across a play session with Domain Reload off.** UniText fixed
-   this three times (2.8.3, 2.12.1, 2.12.10: blank text, ghost quads). We hold
-   more static state than we used to: `SharedGlyphAtlas` owns a
-   `Texture2DArray`, `AtlasInvalidation` a registry, and the rasterizer now
-   keeps persistent `NativeArray` buffers and `[ThreadStatic]` scratch that no
-   longer die with a domain reload. A play-mode test that enters and exits
-   twice with reload disabled, then draws text, pins the whole class.
+1. ~~**Statics across a play session with Domain Reload off.**~~ **Done.**
+   UniText fixed this three times (2.8.3, 2.12.1, 2.12.10: blank text, ghost
+   quads). `DomainReloadTests` enters and exits play mode twice with reload
+   disabled — holding the shared atlas open across the boundary, which is what
+   makes the previous session's engine objects reachable at all — and draws
+   text in both. Three latent traps closed behind it: the atlas watcher was
+   guarded by a "did we already create it" flag, so the scene object that
+   drives mesh invalidation was never re-created for a second session; the
+   per-session statics in `AtlasInvalidation` (registry, backoff, warning
+   latch) now reset at `SubsystemRegistration`, which fires per session with or
+   without a reload; and the rasterizer's `Application.quitting` subscription
+   stacked up once per session. The atlas texture is now `DontSave`, so a
+   managed reference that outlives a session cannot be left pointing at a
+   destroyed `Texture2DArray`.
 
-2. **Glyph loss under atlas pressure.** UniText 2.8.3: "rasterizing many
-   glyphs in one frame could permanently drop some of them." Our
-   `EvictForFit` spares tiles used since the last flush, which is exactly the
-   guard that turns into a deadlock when one frame asks for more tiles than
-   the atlas holds — and what happens then is untested. The test is a frame
-   that requests more than fits, twice, asserting every glyph still resolves
-   afterwards and nothing is lost permanently.
+2. ~~**Glyph loss under atlas pressure.**~~ **Done.** UniText 2.8.3:
+   "rasterizing many glyphs in one frame could permanently drop some of them."
+   Ours did too, by a different route: a tile that found no room was cached as
+   a blank entry, so a frame that briefly overflowed turned into a glyph that
+   was blank for the rest of the session — including after the budget was
+   raised. Failed allocations are no longer cached; they are counted in
+   `GlyphAtlasStats.Drops` and retried later, and the "does not fit" error is
+   logged once per atlas rather than once per glyph. The eviction loop itself
+   was sound: `AtlasPressureTests` runs two frames that each ask for 244 glyphs
+   into a 256×256 layer holding three — no flush *within* a frame, so every
+   tile is pinned as recently used — and afterwards a working set that fits
+   comes back with pixels. Mixed 24/96 ppem thrashing over a 512×512 layer
+   converges with zero drops and still serves every glyph at both sizes. The
+   discriminating case is a cluster too wide for any layer, which is the one
+   allocation failure eviction cannot solve.
 
 3. ~~**CFF/PostScript outlines, overlapping subpaths, counters.**~~ **Done.**
    UniText fixed distorted `.otf` curves (2.2.7), artifacts on overlapping or
@@ -137,22 +159,50 @@ caused them, and none of them is a day's work.
    Where that disagreed with the old fixed 8-segment subdivision by up to 24
    levels, the fixed subdivision was the one that was wrong.
 
-4. **uGUI 2.6+ `ILayoutElement`.** UniText 2.8.1: the interface gained
-   max-size members on newer Unity 6 editors and the package stopped
-   compiling. We implement `ILayoutElement` too. Nothing breaks on the uGUI
-   2.0.0 this project resolves, so this is a scheduled failure rather than a
-   present one — a version-defined implementation now costs minutes.
+4. ~~**uGUI 2.6+ `ILayoutElement`.**~~ **Done.** UniText 2.8.1: the interface
+   gained max-size members on newer Unity 6 editors and the package stopped
+   compiling. uGUI 2.6 adds `maxWidth` and `maxHeight`; the label implements
+   them behind a `versionDefines` entry in `HappyText.UGUI.asmdef`, returning
+   -1 ("not set", the same convention flexible size uses). The expression is
+   the range `[2.6.0,)` and not a bare `2.6.0`, which matches that one version
+   and would go dark again on 2.6.1 — the same scheduled failure, one point
+   release later. Nothing breaks on the uGUI 2.0.0 this project resolves.
 
-5. **Thread safety of shared font state.** UniText shipped at least three
-   fixes for parallel-shaping crashes and cross-contamination (2.3.1, 2.3.2,
-   2.5.0 — native heap corruption, variable-font axes leaking between
-   simultaneous shapes). We do not shape in parallel *yet*, but the shared
-   state is already shaped like the trap: `FontData.CreateVariant` borrows
-   the parent face, and variant instances cache per axis combination. Before
-   any milestone parallelizes shaping or rasterization, we need a stress
-   test that shapes concurrently on shared `FontData` from multiple threads
-   and asserts no crash and no cross-contaminated advances — written now,
-   while it can fail loudly instead of subtly.
+5. ~~**Thread safety of shared font state.**~~ **Done.** UniText shipped at
+   least three fixes for parallel-shaping crashes and cross-contamination
+   (2.3.1, 2.3.2, 2.5.0 — native heap corruption, variable-font axes leaking
+   between simultaneous shapes). We still do not shape in parallel, which is
+   why this was worth writing now: `ThreadSafetyTests` fails on the old code
+   with a null reference from inside an hb-draw callback, and would have failed
+   far more quietly later. What it found: the outline extractor kept the
+   half-built contour in plain statics, because hb-draw callbacks are static
+   functions with no user-data pointer — two threads extracting two glyphs
+   produced one glyph made of both. That state is per thread now, and the
+   draw-funcs object is built under a lock and published once.
+
+   The rest is the API that makes concurrency legal rather than lucky. The
+   face is `hb_face_make_immutable`'d at load, which is HarfBuzz's own
+   condition for sharing; `FontData.ForCurrentThread()` hands each thread its
+   own `hb_font_t` over that shared face — including on a *variant*, which is
+   where the axes actually live and therefore the instance most likely to be
+   shaped from several threads at once. A font handle carries the variation
+   coordinates and a lazily-populated shaping cache, and the failure there is a
+   word at another label's weight rather than a crash. Handles are owned by the
+   font and disposed with it; when the axes change they are set aside rather
+   than destroyed, because a worker may be inside `hb_shape` with one and
+   `hb_font_destroy` under it is a native use-after-free with no managed stack.
+   The ink-bounds cache is locked, with its outline fallback measuring outside
+   the lock. Rasterization stays main-thread, because the atlas is: the tests
+   shape, measure and extract concurrently and assert every result matches the
+   single-threaded answer exactly — including Arabic, where a corrupted shape
+   is a corrupted word rather than a wrong advance.
+
+   Two caveats worth stating rather than hiding. The uGUI 2.6 branch in item 4
+   is guarded by a `versionDefines` range, so it has never been compiled by a
+   green run — this project resolves uGUI 2.0.0, and there is no 2.6 editor to
+   test against yet. And the ink-bounds contention test races eight threads to
+   fill one cold cache, which is a probabilistic check rather than a proof: it
+   is a smoke test for the lock, not the reason to trust it.
 
 ## M7 — Platform natives (everything but WebGL)
 

@@ -30,7 +30,31 @@ namespace HappyText.UGUI
         private static int s_consecutive;
         private static int s_backoff;
         private static bool s_warned;
-        private static bool s_driving;
+        private static bool s_editorDriving;
+        private static AtlasWatcher s_watcher;
+
+        /// <summary>
+        /// Clears everything that belongs to a play session. With Domain Reload
+        /// turned off these statics survive from the previous session, carrying
+        /// destroyed graphics, a disposed atlas and a spent backoff into a run
+        /// that has nothing to do with them. This attribute fires on every entry
+        /// into play mode, reload or not, which is exactly the scope wanted.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetForPlaySession()
+        {
+            s_users.Clear();
+            s_atlas = null;
+            s_version = 0;
+            s_consecutive = 0;
+            s_backoff = 0;
+            s_warned = false;
+            // The watcher was a scene object; leaving play mode destroyed it.
+            // Holding the stale reference would suppress the next one, and the
+            // symptom is text that never rebuilds after a compaction — blank
+            // labels and ghost quads, in the second play session only.
+            s_watcher = null;
+        }
 
         public static void Register(Graphic graphic)
         {
@@ -87,15 +111,20 @@ namespace HappyText.UGUI
 
         private static void EnsureDriver()
         {
-            if (s_driving) return;
-            s_driving = true;
-
+            // The editor update loop outlives play sessions, so this subscription
+            // is taken once and kept; the watcher does not, so it is checked by
+            // reference every time rather than by a "did we already do this" flag.
 #if UNITY_EDITOR
-            UnityEditor.EditorApplication.update += Poll;
+            if (!s_editorDriving)
+            {
+                s_editorDriving = true;
+                UnityEditor.EditorApplication.update += Poll;
+            }
 #endif
-            if (!Application.isPlaying) return;
+            if (!Application.isPlaying || s_watcher != null) return;
+
             var host = new GameObject("HappyText Atlas Watcher") { hideFlags = HideFlags.HideAndDontSave };
-            host.AddComponent<AtlasWatcher>();
+            s_watcher = host.AddComponent<AtlasWatcher>();
             Object.DontDestroyOnLoad(host);
         }
 
