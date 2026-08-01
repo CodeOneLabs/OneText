@@ -144,12 +144,54 @@ channel, so no new vertex data and no extra draw call. A submesh becomes
 necessary only if sprites ever need a different blend or stencil state, which
 is per-material and cannot be switched per fragment.
 
+## Font subsetting
+
+Compression got a 55 MB Korean face down to 12 MB in the build (brotli, 21.6 %
+of the original). Subsetting is the bigger lever on the same number: a game
+that draws 2,350 Hangul syllables and some Latin is shipping tens of thousands
+of glyphs it will never rasterize, and those glyphs are the file.
+
+**Most of this is already here.** `CharsetRecorder` collects what a play
+session actually drew and `HappyTextCharset` stores it — that is the input a
+subsetter needs, and it was built for prewarming. And the subsetter itself
+ships in the binary we already load: the macOS HarfBuzz we bundle exports 31
+`hb_subset_*` symbols. This is a P/Invoke binding and an import-time asset
+option, not a font-format project. `hb_subset_input_create_or_fail`, add the
+codepoints to the unicode set, `hb_subset_or_fail`, write the returned blob
+into the asset instead of the original bytes.
+
+Two things to get right.
+
+**Layout tables.** UniText shipped a fix for exactly this (2.0.7, "Font
+Subsetter dropping OpenType layout tables"). GSUB/GPOS entries reference glyph
+ids, so a subsetter that renumbers glyphs without rewriting them silently
+breaks ligatures, marks and kerning — and Arabic stops joining, which is the
+kind of failure that only shows up in the one language nobody on the team
+reads. hb-subset does this correctly by default; the test is the check that
+proves it: shape a sentence against the full face and against the subset, and
+require the same glyphs at the same positions after id remapping. Latin
+ligatures, Arabic joining forms and Hangul all go in that test.
+
+**It cuts against what this engine is for.** A subset face cannot draw what
+nobody predicted, and "the charset you cannot enumerate" is the workload we
+win. So subsetting stays opt-in and off by default, the full face remains a
+one-click revert, and a project that subsets should be told plainly what it
+gave up. It is the right answer for a fixed-charset game and the wrong one for
+a chat window — which is the same line the benchmarks already draw between us
+and a prebaked atlas.
+
 ## M8 — Platforms
 
 Prebuilt HarfBuzz natives for Windows, Linux, Android and iOS (the P/Invoke
 layer already branches for `__Internal` on iOS). WebGL is the real work:
 HarfBuzz compiled to wasm with Emscripten, matched to the editor's toolchain,
 trimmed with the tiny-build options since we only use hb-shape and hb-draw.
+
+Every build has to include `harfbuzz-subset`, which is a separate library in
+HarfBuzz's build and is present in the macOS binary we ship today. Subsetting
+runs in the editor, so strictly it is only needed on the platforms the editor
+runs on — but a build that omits it silently turns the feature above into a
+platform-dependent one, which is worse than not having it.
 
 ## M9 — MSDF
 
