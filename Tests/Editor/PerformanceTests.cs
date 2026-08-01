@@ -121,6 +121,101 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void Atlas_Upload_Partial_Versus_Full()
+        {
+            // Uploading a 1024x1024x4 array costs the whole 4 MB however small
+            // the change was. Copying just the changed tiles is the fix; this
+            // logs both so the difference stays visible.
+            using var font = LoadFont(LatinFontPath);
+            using var shaper = new Shaper();
+            using var atlas = new GlyphAtlas();
+            var glyphs = new List<ShapedGlyph>();
+            shaper.Shape(font, "abcdefghij", glyphs);
+
+            foreach (var glyph in glyphs) atlas.GetOrAdd(font, glyph.GlyphId, 48f);
+            atlas.Flush();
+
+            double fullMs = Measure(20, () =>
+                atlas.Texture.Apply(updateMipmaps: false, makeNoLongerReadable: false));
+
+            // Rasterize into a fresh size bucket (untimed), then time only the
+            // upload of those new tiles — that is the per-frame cost a scene
+            // pays when a few glyphs appear.
+            var watch = new Stopwatch();
+            int rounds = 0;
+            var perRound = new List<double>();
+            foreach (int ppem in new[] { 24, 32, 40, 56, 64, 80, 96, 112, 128, 160 })
+            {
+                foreach (var glyph in glyphs) atlas.GetOrAdd(font, glyph.GlyphId, ppem);
+                watch.Restart();
+                atlas.Flush();
+                watch.Stop();
+                perRound.Add(watch.Elapsed.TotalMilliseconds * 1000);
+                rounds++;
+            }
+            double tilesMs = 0;
+            foreach (double round in perRound) tilesMs += round;
+            tilesMs /= rounds * 1000.0;
+
+            var uploadStats = atlas.GetStats();
+            Debug.Log($"[perf] atlas upload: full Apply {fullMs * 1000:F0} us for " +
+                      $"{atlas.Settings.MemoryBytes / (1024 * 1024)} MB, " +
+                      $"{glyphs.Count} new tiles {tilesMs * 1000:F0} us " +
+                      $"({uploadStats.PartialUploads} partial / {uploadStats.FullUploads} full uploads, " +
+                      $"supported: {GlyphAtlas.SupportsPartialUpload})");
+            Assert.Less(fullMs, 50.0, "a full atlas upload got absurdly slow");
+            if (GlyphAtlas.SupportsPartialUpload)
+            {
+                Assert.AreEqual(0, uploadStats.FullUploads,
+                    "a handful of new tiles must not fall back to uploading the whole array");
+            }
+        }
+
+        [Test]
+        public void Atlas_Capacity_Diagnostic()
+        {
+            // How many tiles a budget actually holds is the number that decides
+            // whether a script is usable. Measured with Latin at 96ppem, whose
+            // tiles are close in size to CJK at 48ppem.
+            using var font = LoadFont(LatinFontPath);
+            using var shaper = new Shaper();
+            var glyphs = new List<ShapedGlyph>();
+            shaper.Shape(font,
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÀÂÄÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝ",
+                glyphs);
+
+            foreach (int size in new[] { 1024, 2048 })
+            {
+                using var atlas = new GlyphAtlas(new GlyphAtlasSettings
+                {
+                    TextureSize = size,
+                    LayerCount = 4,
+                });
+
+                // Every glyph at every bucket, until the atlas starts recycling.
+                int placed = 0;
+                foreach (int ppem in new[] { 96, 112, 128, 160, 192, 224, 256 })
+                {
+                    foreach (var glyph in glyphs)
+                    {
+                        atlas.GetOrAdd(font, glyph.GlyphId, ppem);
+                        atlas.Flush();
+                        if (atlas.GetStats().Evictions > 0) break;
+                        placed++;
+                    }
+                    if (atlas.GetStats().Evictions > 0) break;
+                }
+
+                var stats = atlas.GetStats();
+                Debug.Log($"[perf] atlas capacity: {atlas.Settings} held {placed} large tiles " +
+                          $"({stats.UsedFraction:P0} occupancy, {stats.ShelfCount} shelves) " +
+                          "before the first eviction");
+                Assert.Greater(placed, 0);
+            }
+        }
+
+
+        [Test]
         public void Cluster_Granularity_Diagnostic()
         {
             // How much of a line ends up merged into one atlas tile decides how

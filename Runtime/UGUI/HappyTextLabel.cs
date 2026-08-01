@@ -45,7 +45,7 @@ namespace HappyText.UGUI
         private FontStack _fonts;
         private readonly List<FontData> _ownedFonts = new List<FontData>();
         private TextLayoutEngine _engine;
-        private GlyphAtlas _atlas;
+        private bool _atlasHeld; // this label's reference to the shared atlas
         private readonly List<FontVariation> _variations = new List<FontVariation>();
         private readonly TextLayoutResult _layout = new TextLayoutResult();
         private readonly TextLayoutResult _measure = new TextLayoutResult();
@@ -170,14 +170,29 @@ namespace HappyText.UGUI
                 ? _fonts.Primary.GetVariationAxes()
                 : System.Array.Empty<FontAxis>();
 
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            // Tiles move when the atlas compacts or evicts; a baked mesh holds
+            // their UVs and has to be told.
+            AtlasInvalidation.Register(this);
+        }
+
+        protected override void OnDisable()
+        {
+            AtlasInvalidation.Unregister(this);
+            base.OnDisable();
+        }
+
         protected override void OnDestroy()
         {
+            AtlasInvalidation.Unregister(this);
             ReleaseFonts();
             _engine?.Dispose();
             _engine = null;
-            if (_atlas != null)
+            if (_atlasHeld)
             {
-                _atlas = null;
+                _atlasHeld = false;
                 SharedGlyphAtlas.Release();
             }
             base.OnDestroy();
@@ -230,7 +245,11 @@ namespace HappyText.UGUI
             if (_fonts?.Primary == null || !_fonts.Primary.IsValid) return false;
 
             _engine ??= new TextLayoutEngine();
-            _atlas ??= SharedGlyphAtlas.Acquire();
+            if (!_atlasHeld)
+            {
+                SharedGlyphAtlas.Acquire();
+                _atlasHeld = true;
+            }
 
             // One shared material for every label: uGUI batches by material, so
             // a per-label instance would mean a draw call per label.
@@ -435,6 +454,10 @@ namespace HappyText.UGUI
             EnsureLayout();
             int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
             var color32 = (Color32)color;
+            // Fetched per rebuild, not cached: changing the atlas budget in
+            // Project Settings replaces the atlas underneath us.
+            var atlas = SharedGlyphAtlas.Atlas;
+            CharsetRecorder.Record(DisplayText, _fontSize);
 
             foreach (var run in _layout.Runs)
             {
@@ -457,7 +480,7 @@ namespace HappyText.UGUI
                     _clusters, _positioned, maxClusterUnits, mergeGapUnits);
                 foreach (var cluster in _clusters)
                 {
-                    var loc = _atlas.GetOrAddCluster(font, _fontSize,
+                    var loc = atlas.GetOrAddCluster(font, _fontSize,
                         _positioned, cluster.Start, cluster.Count, cluster.Hash);
                     if (!loc.HasPixels) continue;
 

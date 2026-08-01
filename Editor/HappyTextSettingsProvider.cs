@@ -47,12 +47,50 @@ namespace HappyText.Editor
             {
                 EditorUtility.SetDirty(settings);
                 HappyTextSettings.Invalidate();
+                // A different budget means a different texture; rebuild it now
+                // so the editor shows what the game will get.
+                SharedGlyphAtlas.Reconfigure();
             }
+
+            EditorGUILayout.Space();
+            DrawAtlasStatus(settings);
 
             EditorGUILayout.Space();
             EditorGUILayout.HelpBox(
                 "Fonts are HappyText Font Assets: right-click any .ttf/.otf in the project and " +
                 "choose HappyText > Create Font Asset.", MessageType.None);
+        }
+
+        /// <summary>
+        /// What the configured budget buys, and what the live atlas is doing
+        /// with it. Tile counts are the number that decides whether a script
+        /// fits, so they are worth showing before a project ships.
+        /// </summary>
+        private static void DrawAtlasStatus(HappyTextSettings settings)
+        {
+            var budget = settings.AtlasSettings;
+            EditorGUILayout.LabelField("Atlas budget", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Texture memory", $"{budget.MemoryBytes / (1024f * 1024f):0.#} MB " +
+                $"({budget.TextureSize}x{budget.TextureSize} x {budget.LayerCount})");
+
+            // A CJK glyph at 48px rasterizes to roughly a 56px square once the
+            // SDF padding is added; that ratio is what makes CJK the budget case.
+            long capacity = (long)budget.TextureSize * budget.TextureSize * budget.LayerCount;
+            EditorGUILayout.LabelField("Rough capacity",
+                $"~{capacity / (56 * 56):n0} CJK tiles @48px, ~{capacity / (26 * 26):n0} Latin tiles @36px");
+
+            if (!SharedGlyphAtlas.Exists)
+            {
+                EditorGUILayout.LabelField("Live atlas", "not created yet");
+                return;
+            }
+
+            var stats = SharedGlyphAtlas.Atlas.GetStats();
+            EditorGUILayout.LabelField("Live atlas",
+                $"{stats.TileCount:n0} tiles, {stats.UsedFraction * 100f:0.#}% full, " +
+                $"{stats.Evictions:n0} evictions, {stats.Compactions:n0} compactions");
+            EditorGUILayout.LabelField("Partial upload",
+                GlyphAtlas.SupportsPartialUpload ? "supported" : "not supported (full upload per flush)");
         }
 
         /// <summary>The project's settings asset, or null if it does not exist.</summary>

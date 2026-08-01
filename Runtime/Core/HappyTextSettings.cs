@@ -26,6 +26,21 @@ namespace HappyText
         [Tooltip("Default em size for new labels.")]
         [SerializeField] private float _defaultFontSize = 36f;
 
+        [Header("Glyph atlas")]
+        [Tooltip("Edge length of each atlas layer. Bigger holds more glyphs at once; " +
+            "a CJK project at several sizes needs more than a Latin one.")]
+        [SerializeField] private int _atlasTextureSize = 1024;
+
+        [Tooltip("Layers in the atlas texture array. Memory is size x size x layers bytes.")]
+        [SerializeField, Range(1, 16)] private int _atlasLayerCount = 4;
+
+        [Header("Prewarm")]
+        [Tooltip("Rasterized when the game starts, so the first frame showing a character does not hitch.")]
+        [SerializeField] private HappyTextCharset _prewarmCharset;
+
+        [Tooltip("Record every character drawn during play, to save as a charset afterwards.")]
+        [SerializeField] private bool _recordCharsetInPlayMode;
+
         private static HappyTextSettings s_instance;
         private static bool s_searched;
 
@@ -53,6 +68,34 @@ namespace HappyText
         public IReadOnlyList<HappyFontAsset> FallbackFonts => _fallbackFonts;
 
         public float DefaultFontSize => _defaultFontSize;
+
+        /// <summary>The atlas budget this project asks for.</summary>
+        public GlyphAtlasSettings AtlasSettings => new GlyphAtlasSettings
+        {
+            TextureSize = _atlasTextureSize,
+            LayerCount = _atlasLayerCount,
+        }.Validated();
+
+        /// <summary>Charset rasterized at startup, or null.</summary>
+        public HappyTextCharset PrewarmCharset => _prewarmCharset;
+
+        public bool RecordCharsetInPlayMode => _recordCharsetInPlayMode;
+
+        /// <summary>
+        /// Turns charset recording on before the first scene loads, so a play
+        /// session can report exactly what it drew.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ApplyPlayModeOptions()
+        {
+            var settings = Instance;
+            if (settings == null) return;
+            if (settings._recordCharsetInPlayMode)
+            {
+                CharsetRecorder.Clear();
+                CharsetRecorder.Enabled = true;
+            }
+        }
 
         /// <summary>Forgets the cached instance (editor use, after creating the asset).</summary>
         public static void Invalidate()

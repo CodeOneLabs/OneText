@@ -7,9 +7,10 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M5 — uGUI components)**. Shaping, SDF
-> rendering, the Unicode algorithms, layout and the label/input-field
-> components are in. Rich text and emoji are next. Star/watch to follow along.
+> Status: **early development (M6 — atlas at scale)**. Shaping, SDF
+> rendering, the Unicode algorithms, layout, the label/input-field components
+> and a per-tile atlas with prewarming are in. Rich text and emoji are next.
+> Star/watch to follow along.
 
 ## Why
 
@@ -28,7 +29,8 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
    `ContentSizeFitter`, masks, and raycasting. Migrating a `Text` or TMP label
    should feel boring.
 3. **Modern rendering** — curve-based SDF/MSDF glyph rasterization (Burst),
-   shared texture-array atlas with LRU eviction.
+   one shared texture-array atlas: per-tile LRU eviction, defragmentation, a
+   budget you set, and uploads that carry only the tiles that changed.
 4. **Engine/UI separation** — the core (shaping, layout, atlas) has no uGUI
    dependency, so additional frontends (UI Toolkit, world-space text) are
    thin layers.
@@ -44,7 +46,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) — **done**, validated against the full UCD conformance suites |
 | M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
-| M6 | Atlas at scale: adaptive tiles, defragmentation, prewarm charsets, configurable budget |
+| M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
 | M7 | Rich text markup, style system, inline sprites & emoji |
 | M8 | Platform natives: Windows/Linux/Android/iOS, WebGL (HarfBuzz to wasm) |
 | M9 | MSDF rendering (sharp junction corners) |

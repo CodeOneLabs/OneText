@@ -18,51 +18,75 @@ Measured on an M-series Mac, 50 labels, Noto Sans 24px:
 | rebuild, same text | 51 µs/label | 62 µs/label |
 | rebuild, changed text, tiles cached | 56 µs/label | — |
 | rebuild, changed text, new tiles | 116 µs/label | 68 µs/label |
-| atlas upload | 521 µs/frame, only when something baked | pre-baked |
-| atlas memory | 4 MB shared by every font | per font asset |
+| atlas upload | 175 µs for 10 new tiles (637 µs if the whole array goes up) | pre-baked |
+| atlas memory | 4 MB shared by every font, configurable | per font asset |
 
 Layout runs at ~1500 chars/ms, shaping at ~13.5k (Latin) and ~11.6k (Arabic)
 chars/ms. We are ahead everywhere except the first appearance of a glyph,
 where TMP pays the cost offline and we pay it live.
 
 Known gaps: single-channel SDF rounds sharp junction corners (MSDF is the
-cure), the atlas evicts whole layers at a time, natives ship for macOS only,
-and there is no rich text.
+cure), natives ship for macOS only, and there is no rich text.
 
-## M6 — Atlas at scale
+## M6 — Atlas at scale — done
 
-The dynamic atlas is the right architecture (no pre-baking, no missing
-glyphs, fallback that actually works, fixed memory), but its bookkeeping is
-crude, and that is what decides whether CJK is usable.
+The dynamic atlas is the right architecture (no pre-baking, no missing glyphs,
+fallback that actually works, fixed memory), but its bookkeeping decided
+whether CJK was usable, and it was crude: when a tile did not fit, the atlas
+recycled **an entire layer**, re-rasterizing everything that layer held.
 
-At 48px a CJK tile is roughly 56×56 px: about 330 per layer, ~1300 across the
-four layers. A Korean or Chinese screen at more than one size overflows that,
-and today overflow means **evicting an entire layer**, which re-rasterizes
-everything that layer held. That is the failure mode to remove.
+What replaced it, and what each part measures:
 
-1. **Adaptive tile sizing.** Tiles are currently padded uniformly; simple
-   glyphs do not need the same footprint as complex ones.
-2. **Defragmentation and per-tile eviction.** Replace whole-layer recycling
-   with per-tile reclamation plus compaction, so pressure degrades smoothly
-   instead of cliff-edging.
-3. **Configurable budget.** Atlas size and layer count are constants today
-   (1024², 4 layers). A CJK project must be able to spend 16 MB.
-4. **Prewarm.** Rasterize a charset ahead of time so first appearance does not
-   hitch. How the charset is defined matters more than the API:
-   - **record while playing** (the default): log every (font, glyph, ppem)
-     actually rasterized during a play session and write it out as a charset
-     asset. The game reports its own usage — localization, UGC and generated
-     strings included — instead of the developer guessing.
-   - **project scan**: labels in scenes/prefabs plus localization tables.
-     Catches static UI, misses runtime strings.
-   - **explicit ranges** (ASCII, Latin-1, KS X 1001 Hangul, common Han) for
-     user-generated content that cannot be known in advance.
-   - **frequency lists** for CJK, where full coverage is not an option.
-   Prewarm must stop at the atlas budget and report what did not fit; silently
-   overflowing is the thrash it was meant to prevent.
-5. **Partial upload.** `Texture2DArray.Apply` costs 521 µs because it uploads
-   all 4 MB. `Graphics.CopyTexture` from a staging texture would upload only
-   the tile, guarded by `SystemInfo.copyTextureSupport` for WebGL.
+1. **Per-tile eviction.** The least recently used *tile* is freed, its span
+   returns to its shelf and merges with neighbouring free spans. Eviction picks
+   its target by shape, not only by age: a freed 40px tile does nothing for a
+   90px one, so the atlas prefers the oldest tile on a shelf of the right
+   height, and otherwise works through the coldest shelf until it empties and
+   can re-type itself. Tiles touched since the last upload are spared, so a
+   label's rebuild cannot evict the tiles it just placed. Overflowing a single
+   512² layer with Latin at 96ppem now ends at 46 tiles and 72% occupancy after
+   6 evictions; layer recycling would have left it empty.
+
+2. **Defragmentation.** When the space exists but is too scattered to fit a
+   tile, the atlas repacks every live tile, tallest first. Same workload, same
+   sequence, defrag off vs on: **106 tiles at 14.9% occupancy vs 193 tiles at
+   35.2%**, and **9 further tiles before the next eviction vs 78**. Repacking
+   moves tiles, so `GlyphAtlas.Version` changes and meshes rebuild — text
+   rendered after 2051 evictions and 6 compactions is **pixel-identical** to
+   text rendered before them (0 of 480,000 pixels differ).
+
+3. **Shelf heights on a ladder.** A shelf's height used to be set by whatever
+   landed on it first, which both wasted the difference on every later tile and
+   left shelves nothing else could reuse. Heights now snap to a ~25% ladder, and
+   an emptied shelf re-types itself to whatever needs it next.
+
+4. **Configurable budget.** `Project Settings > HappyText` sets atlas size and
+   layer count (256²–4096², 1–16 layers) and shows what the budget buys and
+   what the live atlas is doing with it. The number that motivated the
+   milestone, measured with a system Korean font at 48px: **4 MB holds 1583 of
+   the 2350 KS X 1001 Hangul syllables; 16 MB holds all 2350 at 31%
+   occupancy.**
+
+5. **Prewarm.** `HappyTextCharset` lists characters, ranges and sizes;
+   `AtlasPrewarm` shapes each character the way a label does — same clustering,
+   same cache key — so prewarmed tiles are the ones labels look up. It stops
+   when the atlas reaches its fill limit *or* starts evicting (which means the
+   pass has begun overwriting its own work) and reports what did not fit.
+   Charsets are filled by recording a play session (the game reports its own
+   usage, localization and UGC included), scanning the project's labels, adding
+   Unicode ranges, or pasting a frequency list. Cursive scripts whose tiles
+   depend on neighbouring glyphs are left to the live path; isolated glyphs —
+   Latin, CJK, Hangul, Kana, where the pressure is — all warm correctly.
+
+6. **Partial upload.** `Texture2DArray.Apply` uploads all 4 MB whatever changed.
+   Dirty tiles are now packed into one staging texture, uploaded once, and
+   blitted into the array with `Graphics.CopyTexture`, guarded by
+   `SystemInfo.copyTextureSupport` (WebGL 1 falls back to the full `Apply`).
+   **10 new tiles: 175 µs, against 637 µs for the full upload.** Two findings
+   worth keeping: one `Apply` per tile is *slower* than uploading the whole
+   array, because an `Apply` costs mostly fixed overhead rather than bytes; and
+   the per-byte copy loops that fed it cost more than the upload itself, so
+   every tile copy is a row-wise `NativeArray.Copy`.
 
 ## M7 — Rich text, sprites, emoji
 

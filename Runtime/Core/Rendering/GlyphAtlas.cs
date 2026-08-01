@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 
 namespace HappyText
@@ -28,24 +29,125 @@ namespace HappyText
     }
 
     /// <summary>
+    /// How much texture memory the atlas may spend. A project rendering CJK at
+    /// several sizes needs more than a Latin one, and the difference is large
+    /// enough that a constant cannot serve both.
+    /// </summary>
+    [Serializable]
+    public struct GlyphAtlasSettings : IEquatable<GlyphAtlasSettings>
+    {
+        /// <summary>Edge length of each layer in pixels (power of two, 256–4096).</summary>
+        public int TextureSize;
+
+        /// <summary>Number of layers in the texture array (1–16).</summary>
+        public int LayerCount;
+
+        public static GlyphAtlasSettings Default => new GlyphAtlasSettings
+        {
+            TextureSize = 1024,
+            LayerCount = 4,
+        };
+
+        /// <summary>Texture memory this configuration occupies (R8, no mips).</summary>
+        public long MemoryBytes => (long)TextureSize * TextureSize * LayerCount;
+
+        /// <summary>Clamps to what the atlas can actually allocate.</summary>
+        public GlyphAtlasSettings Validated()
+        {
+            int size = Mathf.NextPowerOfTwo(Mathf.Clamp(TextureSize <= 0 ? 1024 : TextureSize, 256, 4096));
+            return new GlyphAtlasSettings
+            {
+                TextureSize = size,
+                LayerCount = Mathf.Clamp(LayerCount <= 0 ? 4 : LayerCount, 1, 16),
+            };
+        }
+
+        public bool Equals(GlyphAtlasSettings other) =>
+            TextureSize == other.TextureSize && LayerCount == other.LayerCount;
+
+        public override bool Equals(object obj) => obj is GlyphAtlasSettings o && Equals(o);
+
+        public override int GetHashCode() => TextureSize * 397 + LayerCount;
+
+        public override string ToString() =>
+            $"{TextureSize}x{TextureSize}x{LayerCount} ({MemoryBytes / (1024f * 1024f):0.#} MB)";
+    }
+
+    /// <summary>What the atlas currently holds. Useful for budgeting and tests.</summary>
+    public struct GlyphAtlasStats
+    {
+        public int TileCount;
+        public long UsedPixels;
+        public long CapacityPixels;
+        public long MemoryBytes;
+        public int Evictions;
+        public int Compactions;
+        public int ShelfCount;
+
+        /// <summary>Uploads that carried only the changed tiles.</summary>
+        public int PartialUploads;
+
+        /// <summary>Uploads that pushed the whole texture array.</summary>
+        public int FullUploads;
+
+        /// <summary>Fraction of the atlas occupied by live tiles (excludes shelf slack).</summary>
+        public float UsedFraction => CapacityPixels == 0 ? 0f : UsedPixels / (float)CapacityPixels;
+    }
+
+    /// <summary>
     /// Shared glyph SDF cache. Glyphs rasterize at a uniform density
     /// (quantized pixels-per-em), producing snugly-sized rectangular tiles
     /// that are shelf-packed into a Texture2DArray. Uniform density is what
     /// keeps neighboring glyphs' edges registered to each other at joints
     /// (connected scripts overlap their joins by design — resolve the
-    /// overlap and there is nothing left to seam). When space runs out, the
-    /// least-recently-used layer is recycled wholesale.
+    /// overlap and there is nothing left to seam).
+    ///
+    /// Under pressure the atlas reclaims <em>tiles</em>, not layers: the
+    /// least recently used tile is freed, its span returns to its shelf and
+    /// merges with neighbouring free spans. When the free space is there but
+    /// too scattered to fit a tile, the atlas compacts (repacks every live
+    /// tile) instead of throwing work away. Both paths bump
+    /// <see cref="Version"/>, because meshes bake UVs and have to be rebuilt
+    /// when a tile they reference moves or disappears.
     /// </summary>
     public sealed class GlyphAtlas : IDisposable
     {
-        private const int TextureSize = 1024;
-        private const int LayerCount = 4;
         // Dense enough that magnification stays under ~1.2x: junction
         // details are ~1-2px features and blur visibly beyond that.
         private static readonly int[] PpemBuckets =
             { 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256 };
 
+        // Shelf heights snap to this ladder (~25% steps). A shelf's height is
+        // set by whatever landed on it first, so unquantized heights both waste
+        // the difference on every later tile and fragment the layer into shelves
+        // nothing else can reuse.
+        private static readonly int[] ShelfHeights =
+        {
+            8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128,
+            160, 192, 224, 256, 320, 384, 448, 512,
+        };
+
+        private readonly int _textureSize;
+        private readonly int _layerCount;
+
         public Texture2DArray Texture { get; }
+
+        /// <summary>The size and layer count this atlas was created with.</summary>
+        public GlyphAtlasSettings Settings =>
+            new GlyphAtlasSettings { TextureSize = _textureSize, LayerCount = _layerCount };
+
+        /// <summary>
+        /// Whether the atlas may repack itself when a tile does not fit but
+        /// the space exists. On by default; turning it off trades capacity for
+        /// never paying a repack (and is how the repack's value is measured).
+        /// </summary>
+        public bool AutoCompact { get; set; } = true;
+
+        /// <summary>
+        /// Bumped whenever a live tile is evicted or moved. Meshes bake UVs, so
+        /// anything that drew from this atlas has to rebuild when this changes.
+        /// </summary>
+        public int Version { get; private set; }
 
         /// <summary>
         /// Largest rasterization bucket NOT exceeding the requested size:
@@ -86,30 +188,56 @@ namespace HappyText
 
         private sealed class Entry
         {
+            public Key Key;
             public GlyphLocation Location;
             public bool HasSlot;
+            public int Layer, X, Y, Width, Height, ShelfIndex;
+            public long LastUse;
+            public LinkedListNode<Entry> Node; // position in the LRU list
         }
 
-        private struct Shelf
+        private struct Span
         {
-            public int Y, Height, X;
+            public int X, Width;
+        }
+
+        private sealed class Shelf
+        {
+            public int Y, Capacity, Height, X;   // Capacity = rows owned, Height = current bucket, X = fill cursor
+            public int LiveTiles;
+            public readonly List<Span> Free = new List<Span>();
+
+            public bool IsEmpty => LiveTiles == 0;
         }
 
         private sealed class LayerState
         {
-            public readonly List<Shelf> Shelves = new();
+            public readonly List<Shelf> Shelves = new List<Shelf>();
             public int YCursor;
-            public long LastUse;
         }
 
-        private readonly Dictionary<Key, Entry> _entries = new();
-        private readonly LayerState[] _layers = new LayerState[LayerCount];
+        private readonly Dictionary<Key, Entry> _entries = new Dictionary<Key, Entry>();
+        // Oldest first: eviction walks from the head, a hit moves to the tail.
+        private readonly LinkedList<Entry> _lru = new LinkedList<Entry>();
+        private readonly LayerState[] _layers;
         private long _useStamp;
+        private long _flushStamp;
+        private long _usedPixels;
+        private int _evictions, _compactions;
+        private int _partialUploads, _fullUploads;
         private bool _dirty;
+        private bool _compactedSinceFlush;
 
-        public GlyphAtlas()
+        public GlyphAtlas() : this(GlyphAtlasSettings.Default) { }
+
+        public GlyphAtlas(GlyphAtlasSettings settings)
         {
-            Texture = new Texture2DArray(TextureSize, TextureSize, LayerCount,
+            settings = settings.Validated();
+            _textureSize = settings.TextureSize;
+            _layerCount = settings.LayerCount;
+            _layers = new LayerState[_layerCount];
+
+            Texture = new Texture2DArray(_textureSize, _textureSize, _layerCount,
                 TextureFormat.R8, mipChain: false, linear: true)
             {
                 filterMode = FilterMode.Bilinear,
@@ -117,12 +245,31 @@ namespace HappyText
                 name = "HappyText Glyph Atlas",
             };
 
-            for (int layer = 0; layer < LayerCount; layer++)
+            for (int layer = 0; layer < _layerCount; layer++)
             {
                 _layers[layer] = new LayerState();
                 ClearLayerPixels(layer);
             }
             Texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+        }
+
+        /// <summary>Current occupancy, tile count and reclamation counters.</summary>
+        public GlyphAtlasStats GetStats()
+        {
+            int shelves = 0;
+            foreach (var layer in _layers) shelves += layer.Shelves.Count;
+            return new GlyphAtlasStats
+            {
+                TileCount = _lru.Count,
+                UsedPixels = _usedPixels,
+                CapacityPixels = (long)_textureSize * _textureSize * _layerCount,
+                MemoryBytes = (long)_textureSize * _textureSize * _layerCount,
+                Evictions = _evictions,
+                Compactions = _compactions,
+                ShelfCount = shelves,
+                PartialUploads = _partialUploads,
+                FullUploads = _fullUploads,
+            };
         }
 
         /// <summary>
@@ -134,12 +281,7 @@ namespace HappyText
         {
             int ppem = QuantizePixelsPerEm(pixelsPerEm);
             var key = new Key(font, glyphId, ppem);
-            if (_entries.TryGetValue(key, out var hit))
-            {
-                if (hit.HasSlot)
-                    _layers[hit.Location.Layer].LastUse = ++_useStamp;
-                return hit.Location;
-            }
+            if (TryTouch(key, out var hit)) return hit;
 
             float pixelsPerUnit = ppem / (float)font.UnitsPerEm;
             var raster = GlyphRasterizer.Rasterize(font, glyphId, pixelsPerUnit);
@@ -156,12 +298,7 @@ namespace HappyText
         {
             int ppem = QuantizePixelsPerEm(pixelsPerEm);
             var key = new Key(font, hash, ppem);
-            if (_entries.TryGetValue(key, out var hit))
-            {
-                if (hit.HasSlot)
-                    _layers[hit.Location.Layer].LastUse = ++_useStamp;
-                return hit.Location;
-            }
+            if (TryTouch(key, out var hit)) return hit;
 
             s_merged.Clear();
             s_mergedGroups.Clear();
@@ -187,9 +324,33 @@ namespace HappyText
             return Commit(key, raster, ppem);
         }
 
-        private static readonly GlyphOutline s_scratch = new();
-        private static readonly List<List<Vector2>> s_merged = new();
-        private static readonly List<int> s_mergedGroups = new();
+        /// <summary>True if the atlas already holds this glyph at this size.</summary>
+        public bool Contains(FontData font, long id, float pixelsPerEm) =>
+            _entries.ContainsKey(new Key(font, id, QuantizePixelsPerEm(pixelsPerEm)));
+
+        private static readonly GlyphOutline s_scratch = new GlyphOutline();
+        private static readonly List<List<Vector2>> s_merged = new List<List<Vector2>>();
+        private static readonly List<int> s_mergedGroups = new List<int>();
+
+        private bool TryTouch(Key key, out GlyphLocation location)
+        {
+            if (!_entries.TryGetValue(key, out var hit))
+            {
+                location = default;
+                return false;
+            }
+            if (hit.HasSlot) Touch(hit);
+            location = hit.Location;
+            return true;
+        }
+
+        private void Touch(Entry entry)
+        {
+            entry.LastUse = ++_useStamp;
+            if (entry.Node == null) return;
+            _lru.Remove(entry.Node);
+            _lru.AddLast(entry.Node);
+        }
 
         private GlyphLocation Commit(Key key, RasterizedGlyph raster, int ppem)
         {
@@ -197,129 +358,621 @@ namespace HappyText
             if (raster.IsEmpty)
             {
                 var emptyLocation = new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
-                _entries[key] = new Entry { Location = emptyLocation };
+                _entries[key] = new Entry { Key = key, Location = emptyLocation };
                 return emptyLocation;
             }
 
-            if (!TryAlloc(raster.Width, raster.Height, out int layer, out int x, out int y))
+            if (!Allocate(raster.Width, raster.Height, out int layer, out int x, out int y, out int shelfIndex))
             {
-                RecycleOldestLayer();
-                if (!TryAlloc(raster.Width, raster.Height, out layer, out x, out y))
-                {
-                    Debug.LogError($"HappyText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit the atlas.");
-                    var missing = new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
-                    _entries[key] = new Entry { Location = missing };
-                    return missing;
-                }
+                Debug.LogError($"HappyText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit " +
+                    $"a {Settings} atlas. Raise the atlas budget in Project Settings > HappyText.");
+                var missing = new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
+                _entries[key] = new Entry { Key = key, Location = missing };
+                return missing;
             }
 
-            var location = WriteSlot(layer, x, y, raster);
-            _layers[layer].LastUse = ++_useStamp;
-            _entries[key] = new Entry { Location = location, HasSlot = true };
-            return location;
+            var entry = new Entry
+            {
+                Key = key,
+                Layer = layer,
+                X = x,
+                Y = y,
+                Width = raster.Width,
+                Height = raster.Height,
+                ShelfIndex = shelfIndex,
+                HasSlot = true,
+            };
+            entry.Location = WriteSlot(layer, x, y, raster);
+            entry.Node = _lru.AddLast(entry);
+            entry.LastUse = ++_useStamp;
+            _entries[key] = entry;
+            _usedPixels += raster.Width * raster.Height;
+            return entry.Location;
         }
 
         /// <summary>True when tiles have been written but not yet uploaded.</summary>
         public bool HasPendingUpload => _dirty;
 
-        /// <summary>
-        /// Uploads pending tile writes to the GPU. This costs a full texture
-        /// upload, so call it once per frame after every rebuild that ran —
-        /// not once per label. Frontends should go through their own scheduler
-        /// (see HappyText.UGUI.AtlasFlushScheduler).
-        /// </summary>
-        public void Flush()
+        // ------------------------------------------------------------ allocation
+
+        private static int ShelfHeightFor(int height)
         {
-            if (!_dirty) return;
-            Texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
-            _dirty = false;
+            foreach (var h in ShelfHeights)
+                if (h >= height) return h;
+            return height;
         }
 
-        private bool TryAlloc(int w, int h, out int layer, out int x, out int y)
+        /// <summary>
+        /// Finds room for a tile: free spans first, then a fresh shelf, then
+        /// compaction, then LRU eviction. Only the last two cost anything the
+        /// caller can notice, and both are the alternative to the old
+        /// whole-layer recycle.
+        /// </summary>
+        private bool Allocate(int w, int h, out int layer, out int x, out int y, out int shelfIndex)
         {
-            for (int li = 0; li < LayerCount; li++)
+            if (w > _textureSize || h > _textureSize)
+            {
+                layer = x = y = shelfIndex = 0;
+                return false;
+            }
+
+            if (TryAlloc(w, h, out layer, out x, out y, out shelfIndex)) return true;
+
+            // Space may exist but be scattered across half-used shelves.
+            if (TryCompact(w, h) && TryAlloc(w, h, out layer, out x, out y, out shelfIndex)) return true;
+
+            while (EvictForFit(w, h))
+            {
+                if (TryAlloc(w, h, out layer, out x, out y, out shelfIndex)) return true;
+                if (TryCompact(w, h) && TryAlloc(w, h, out layer, out x, out y, out shelfIndex)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Compacts, but only when it can plausibly help: if live tiles already
+        /// fill the atlas, repacking them frees nothing and the answer is
+        /// eviction. Once per flush cycle at most — a full atlas would
+        /// otherwise repack on every single new glyph.
+        /// </summary>
+        private bool TryCompact(int w, int h)
+        {
+            if (!AutoCompact || _compactedSinceFlush) return false;
+            long capacity = (long)_textureSize * _textureSize * _layerCount;
+            // 0.85 leaves room for the shelf slack a perfect repack still keeps.
+            if (_usedPixels + w * h > capacity * 0.85f) return false;
+            Compact();
+            return true;
+        }
+
+        private bool TryAlloc(int w, int h, out int layer, out int x, out int y, out int shelfIndex)
+        {
+            int wanted = ShelfHeightFor(h);
+
+            for (int li = 0; li < _layerCount; li++)
             {
                 var state = _layers[li];
                 for (int si = 0; si < state.Shelves.Count; si++)
                 {
                     var shelf = state.Shelves[si];
-                    // Height guard keeps tall shelves from filling with short tiles.
-                    if (h > shelf.Height || shelf.Height > h * 2) continue;
-                    if (shelf.X + w > TextureSize) continue;
-                    x = shelf.X;
-                    y = shelf.Y;
-                    layer = li;
-                    shelf.X += w;
-                    state.Shelves[si] = shelf;
-                    return true;
+                    // An empty shelf can serve anything that fits in the rows it
+                    // owns, and re-types itself to that bucket; a shelf in use
+                    // keeps its bucket, or short tiles would strand the slack
+                    // above them for as long as the shelf lives.
+                    if (shelf.IsEmpty)
+                    {
+                        if (wanted > shelf.Capacity) continue;
+                        shelf.Height = wanted;
+                    }
+                    else if (shelf.Height != wanted)
+                    {
+                        continue;
+                    }
+
+                    for (int fi = 0; fi < shelf.Free.Count; fi++)
+                    {
+                        var span = shelf.Free[fi];
+                        if (span.Width < w) continue;
+                        x = span.X;
+                        y = shelf.Y;
+                        layer = li;
+                        shelfIndex = si;
+                        if (span.Width == w) shelf.Free.RemoveAt(fi);
+                        else shelf.Free[fi] = new Span { X = span.X + w, Width = span.Width - w };
+                        shelf.LiveTiles++;
+                        return true;
+                    }
+
+                    if (shelf.X + w <= _textureSize)
+                    {
+                        x = shelf.X;
+                        y = shelf.Y;
+                        layer = li;
+                        shelfIndex = si;
+                        shelf.X += w;
+                        shelf.LiveTiles++;
+                        return true;
+                    }
                 }
 
-                if (state.YCursor + h <= TextureSize)
+                if (state.YCursor + wanted <= _textureSize)
                 {
-                    var shelf = new Shelf { Y = state.YCursor, Height = h, X = w };
-                    state.YCursor += h;
+                    var shelf = new Shelf
+                    {
+                        Y = state.YCursor, Capacity = wanted, Height = wanted, X = w, LiveTiles = 1,
+                    };
+                    state.YCursor += wanted;
                     state.Shelves.Add(shelf);
                     x = 0;
                     y = shelf.Y;
                     layer = li;
+                    shelfIndex = state.Shelves.Count - 1;
                     return true;
                 }
             }
-            layer = x = y = 0;
+
+            layer = x = y = shelfIndex = 0;
             return false;
         }
 
-        private void RecycleOldestLayer()
+        /// <summary>
+        /// Drops one tile, chosen so the eviction actually helps a tile of
+        /// this shape get in.
+        ///
+        /// Plain LRU is the wrong target here: shelf packing means a freed
+        /// 40px tile does nothing for a 90px one, so evicting by age alone can
+        /// walk through half the atlas before it frees anything usable. So:
+        /// prefer the oldest tile on a shelf of the right height, and when no
+        /// such shelf exists, work through the coldest shelf until it empties
+        /// and can re-type itself. Tiles touched since the last upload are
+        /// spared while anything colder remains — a single label's rebuild must
+        /// not evict the tiles it just placed.
+        /// </summary>
+        private bool EvictForFit(int w, int h)
         {
-            int oldest = 0;
-            for (int li = 1; li < LayerCount; li++)
-                if (_layers[li].LastUse < _layers[oldest].LastUse)
-                    oldest = li;
+            int wanted = ShelfHeightFor(h);
 
-            var stale = new List<Key>();
-            foreach (var kv in _entries)
-                if (kv.Value.HasSlot && kv.Value.Location.Layer == oldest)
-                    stale.Add(kv.Key);
-            foreach (var key in stale)
-                _entries.Remove(key);
+            Entry target = null, recentFallback = null;
+            foreach (var entry in _lru)
+            {
+                if (!entry.HasSlot) continue;
+                if (_layers[entry.Layer].Shelves[entry.ShelfIndex].Height != wanted) continue;
+                if (entry.LastUse > _flushStamp) { recentFallback ??= entry; continue; }
+                target = entry;
+                break;
+            }
 
-            _layers[oldest].Shelves.Clear();
-            _layers[oldest].YCursor = 0;
-            ClearLayerPixels(oldest);
-            _dirty = true;
+            if (target == null) target = OldestOnColdestShelf(wanted);
+            target ??= recentFallback;
+            if (target == null) return false;
+
+            Release(target);
+            _evictions++;
+            Version++;
+            return true;
         }
+
+        /// <summary>
+        /// The oldest tile on whichever shelf has gone unused the longest.
+        /// Emptying one shelf frees a band the layer can re-type to any height,
+        /// which is the only way a tile of a new size gets in once every shelf
+        /// belongs to some other size.
+        /// </summary>
+        private Entry OldestOnColdestShelf(int wanted)
+        {
+            (int layer, int shelf) coldest = (-1, -1);
+            long coldestUse = long.MaxValue;
+            var newest = new Dictionary<(int, int), long>();
+
+            foreach (var entry in _lru)
+            {
+                if (!entry.HasSlot) continue;
+                var key = (entry.Layer, entry.ShelfIndex);
+                newest[key] = entry.LastUse; // LRU order: the last write wins
+            }
+            foreach (var pair in newest)
+            {
+                // A shelf already the right height was covered by the first pass.
+                if (_layers[pair.Key.Item1].Shelves[pair.Key.Item2].Height == wanted) continue;
+                if (pair.Value >= coldestUse) continue;
+                coldestUse = pair.Value;
+                coldest = pair.Key;
+            }
+            if (coldest.layer < 0) return null;
+
+            foreach (var entry in _lru)
+                if (entry.HasSlot && entry.Layer == coldest.layer && entry.ShelfIndex == coldest.shelf)
+                    return entry;
+            return null;
+        }
+
+        private void Release(Entry entry)
+        {
+            _entries.Remove(entry.Key);
+            if (entry.Node != null) _lru.Remove(entry.Node);
+            entry.Node = null;
+            if (!entry.HasSlot) return;
+
+            FreeSpan(_layers[entry.Layer], entry.ShelfIndex, entry.X, entry.Width);
+            _usedPixels -= entry.Width * entry.Height;
+            entry.HasSlot = false;
+        }
+
+        private void FreeSpan(LayerState state, int shelfIndex, int x, int width)
+        {
+            var shelf = state.Shelves[shelfIndex];
+            shelf.LiveTiles--;
+
+            if (x + width == shelf.X)
+            {
+                // Freed the last tile on the shelf: pull the cursor back, and
+                // keep pulling over free spans that now sit at the end.
+                shelf.X = x;
+                bool merged = true;
+                while (merged)
+                {
+                    merged = false;
+                    for (int i = 0; i < shelf.Free.Count; i++)
+                    {
+                        if (shelf.Free[i].X + shelf.Free[i].Width != shelf.X) continue;
+                        shelf.X = shelf.Free[i].X;
+                        shelf.Free.RemoveAt(i);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                var span = new Span { X = x, Width = width };
+                // Coalesce with neighbours so a long-lived shelf does not
+                // decay into unusable slivers.
+                for (int i = shelf.Free.Count - 1; i >= 0; i--)
+                {
+                    var other = shelf.Free[i];
+                    if (other.X + other.Width == span.X)
+                    {
+                        span = new Span { X = other.X, Width = other.Width + span.Width };
+                        shelf.Free.RemoveAt(i);
+                    }
+                    else if (span.X + span.Width == other.X)
+                    {
+                        span = new Span { X = span.X, Width = span.Width + other.Width };
+                        shelf.Free.RemoveAt(i);
+                    }
+                }
+                shelf.Free.Add(span);
+            }
+
+            if (!shelf.IsEmpty) return;
+
+            shelf.Free.Clear();
+            shelf.X = 0;
+            shelf.Height = shelf.Capacity; // free to serve any bucket again
+            // An empty shelf at the top of the layer gives its rows back. Only
+            // trailing shelves are removed, so no live entry's shelf index moves.
+            for (int i = state.Shelves.Count - 1; i >= 0; i--)
+            {
+                if (!state.Shelves[i].IsEmpty) break;
+                if (state.Shelves[i].Y + state.Shelves[i].Capacity != state.YCursor) break;
+                state.YCursor = state.Shelves[i].Y;
+                state.Shelves.RemoveAt(i);
+            }
+        }
+
+        /// <summary>
+        /// Repacks every live tile from scratch, tallest first. Fragmentation
+        /// is what makes a dynamic atlas fail well below its real capacity;
+        /// this is the alternative to throwing away work that is still in use.
+        /// Tiles move, so <see cref="Version"/> changes and meshes rebuild.
+        /// </summary>
+        public void Compact()
+        {
+            if (_lru.Count == 0) return;
+
+            var live = new List<Entry>(_lru.Count);
+            foreach (var entry in _lru)
+                if (entry.HasSlot) live.Add(entry);
+            if (live.Count == 0) return;
+
+            // Snapshot first: repacking writes over rows that other tiles are
+            // still being read from.
+            long total = 0;
+            foreach (var entry in live) total += entry.Width * entry.Height;
+            var pixels = new byte[total];
+            long cursor = 0;
+            var offsets = new long[live.Count];
+            for (int i = 0; i < live.Count; i++)
+            {
+                var entry = live[i];
+                offsets[i] = cursor;
+                var src = Texture.GetPixelData<byte>(0, entry.Layer);
+                for (int row = 0; row < entry.Height; row++)
+                {
+                    NativeArray<byte>.Copy(src, (entry.Y + row) * _textureSize + entry.X,
+                        pixels, (int)cursor + row * entry.Width, entry.Width);
+                }
+                cursor += entry.Width * entry.Height;
+            }
+
+            foreach (var layer in _layers)
+            {
+                layer.Shelves.Clear();
+                layer.YCursor = 0;
+            }
+            for (int layer = 0; layer < _layerCount; layer++) ClearLayerPixels(layer);
+            _usedPixels = 0;
+
+            // Tallest first: shelf packing wastes the least when a shelf's
+            // height is set by the tallest thing that will ever sit on it.
+            var order = new int[live.Count];
+            for (int i = 0; i < order.Length; i++) order[i] = i;
+            Array.Sort(order, (a, b) =>
+            {
+                int byHeight = live[b].Height.CompareTo(live[a].Height);
+                return byHeight != 0 ? byHeight : live[b].Width.CompareTo(live[a].Width);
+            });
+
+            foreach (int i in order)
+            {
+                var entry = live[i];
+                if (!TryAlloc(entry.Width, entry.Height, out int layer, out int x, out int y, out int shelf))
+                {
+                    // Cannot happen for tiles that already fitted, but dropping
+                    // is still better than a corrupt entry.
+                    _entries.Remove(entry.Key);
+                    if (entry.Node != null) _lru.Remove(entry.Node);
+                    entry.Node = null;
+                    entry.HasSlot = false;
+                    continue;
+                }
+
+                var dst = Texture.GetPixelData<byte>(0, layer);
+                for (int row = 0; row < entry.Height; row++)
+                {
+                    NativeArray<byte>.Copy(pixels, (int)offsets[i] + row * entry.Width,
+                        dst, (y + row) * _textureSize + x, entry.Width);
+                }
+
+                entry.Layer = layer;
+                entry.X = x;
+                entry.Y = y;
+                entry.ShelfIndex = shelf;
+                entry.Location = new GlyphLocation(true, entry.Location.OriginUnits, entry.Location.SizeUnits,
+                    UvRectOf(x, y, entry.Width, entry.Height), layer);
+                _usedPixels += entry.Width * entry.Height;
+            }
+
+            _compactions++;
+            _compactedSinceFlush = true;
+            Version++;
+            MarkFullUpload();
+        }
+
+        private Rect UvRectOf(int x, int y, int w, int h) => new Rect(
+            x / (float)_textureSize, y / (float)_textureSize,
+            w / (float)_textureSize, h / (float)_textureSize);
 
         private void ClearLayerPixels(int layer)
         {
             var pixels = Texture.GetPixelData<byte>(0, layer);
-            for (int i = 0; i < pixels.Length; i++)
-                pixels[i] = 0;
+            var zeros = new NativeArray<byte>(pixels.Length, Allocator.Temp,
+                NativeArrayOptions.ClearMemory);
+            pixels.CopyFrom(zeros);
+            zeros.Dispose();
         }
 
         private GlyphLocation WriteSlot(int layer, int x, int y, RasterizedGlyph raster)
         {
             var dst = Texture.GetPixelData<byte>(0, layer);
+            // Row-wise memcpy: a per-byte loop here costs more than the GPU
+            // upload it feeds.
             for (int row = 0; row < raster.Height; row++)
             {
-                int dstStart = (y + row) * TextureSize + x;
-                for (int col = 0; col < raster.Width; col++)
-                    dst[dstStart + col] = raster.Pixels[row * raster.Width + col];
+                NativeArray<byte>.Copy(raster.Pixels, row * raster.Width,
+                    dst, (y + row) * _textureSize + x, raster.Width);
             }
-            _dirty = true;
+            MarkTileDirty(layer, x, y, raster.Width, raster.Height);
 
-            var uv = new Rect(
-                x / (float)TextureSize, y / (float)TextureSize,
-                raster.Width / (float)TextureSize, raster.Height / (float)TextureSize);
             var sizeUnits = new Vector2(
                 raster.Width * raster.UnitsPerPixel, raster.Height * raster.UnitsPerPixel);
-            return new GlyphLocation(true, raster.OriginUnits, sizeUnits, uv, layer);
+            return new GlyphLocation(true, raster.OriginUnits, sizeUnits,
+                UvRectOf(x, y, raster.Width, raster.Height), layer);
+        }
+
+        // ---------------------------------------------------------------- upload
+
+        private struct DirtyTile
+        {
+            public int Layer, X, Y, Width, Height;
+        }
+
+        // Past this many tiles the per-tile copies cost more than one full
+        // upload of a 1024^2 layer; measured on Metal, see PerformanceTests.
+        private const int MaxPartialTiles = 64;
+
+        private readonly List<DirtyTile> _pendingTiles = new List<DirtyTile>();
+        private bool _fullUpload;
+        private Texture2D[] _staging;
+
+        private void MarkTileDirty(int layer, int x, int y, int w, int h)
+        {
+            _dirty = true;
+            if (_fullUpload) return;
+            if (_pendingTiles.Count >= MaxPartialTiles)
+            {
+                MarkFullUpload();
+                return;
+            }
+            _pendingTiles.Add(new DirtyTile { Layer = layer, X = x, Y = y, Width = w, Height = h });
+        }
+
+        private void MarkFullUpload()
+        {
+            _dirty = true;
+            _fullUpload = true;
+            _pendingTiles.Clear();
+        }
+
+        /// <summary>
+        /// True when this device can upload single tiles instead of the whole
+        /// array. WebGL 1 and any device without cross-type copies fall back to
+        /// a full <c>Apply</c>.
+        /// </summary>
+        public static bool SupportsPartialUpload
+        {
+            get
+            {
+                if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                    return false;
+                const UnityEngine.Rendering.CopyTextureSupport needed =
+                    UnityEngine.Rendering.CopyTextureSupport.Basic |
+                    UnityEngine.Rendering.CopyTextureSupport.DifferentTypes;
+                return (SystemInfo.copyTextureSupport & needed) == needed;
+            }
+        }
+
+        /// <summary>
+        /// Uploads pending tile writes to the GPU. A handful of new tiles goes
+        /// up as a handful of small copies; a compaction, a cleared layer, or a
+        /// flood of new glyphs goes up as one full <c>Apply</c>. Call this once
+        /// per frame after every rebuild that ran — not once per label.
+        /// Frontends should go through their own scheduler (see
+        /// HappyText.UGUI.AtlasFlushScheduler).
+        /// </summary>
+        public void Flush()
+        {
+            if (!_dirty) return;
+
+            if (!_fullUpload && _pendingTiles.Count > 0 && SupportsPartialUpload)
+            {
+                UploadPendingTiles();
+                _partialUploads++;
+            }
+            else
+            {
+                Texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                _fullUploads++;
+            }
+
+            _pendingTiles.Clear();
+            _fullUpload = false;
+            _dirty = false;
+            _compactedSinceFlush = false;
+            _flushStamp = _useStamp;
+        }
+
+        /// <summary>
+        /// Packs every dirty tile into one staging texture, uploads that once,
+        /// and blits the tiles into place on the GPU.
+        ///
+        /// The obvious version — one staging texture and one <c>Apply</c> per
+        /// tile — measured slower than uploading the whole 4 MB array, because
+        /// the cost of an <c>Apply</c> is dominated by its fixed overhead, not
+        /// by its bytes. One upload of the packed tiles plus N GPU-side copies
+        /// keeps the byte count small and the overhead paid once.
+        /// </summary>
+        private void UploadPendingTiles()
+        {
+            int edge = StagingEdgeFor(_pendingTiles);
+            var staging = GetStaging(edge);
+            var dst = staging.GetPixelData<byte>(0);
+
+            int cursorX = 0, cursorY = 0, rowHeight = 0, packed = 0;
+            for (int i = 0; i < _pendingTiles.Count; i++)
+            {
+                var tile = _pendingTiles[i];
+                if (cursorX + tile.Width > edge)
+                {
+                    cursorX = 0;
+                    cursorY += rowHeight;
+                    rowHeight = 0;
+                }
+                if (cursorY + tile.Height > edge)
+                {
+                    // Staging is full: flush what is packed and start over.
+                    staging.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                    CopyPacked(staging, i - packed, packed, edge);
+                    cursorX = cursorY = rowHeight = packed = 0;
+                }
+
+                var src = Texture.GetPixelData<byte>(0, tile.Layer);
+                for (int row = 0; row < tile.Height; row++)
+                {
+                    NativeArray<byte>.Copy(src, (tile.Y + row) * _textureSize + tile.X,
+                        dst, (cursorY + row) * edge + cursorX, tile.Width);
+                }
+
+                _packedAt.Add(new Vector2Int(cursorX, cursorY));
+                cursorX += tile.Width;
+                rowHeight = Mathf.Max(rowHeight, tile.Height);
+                packed++;
+            }
+
+            staging.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            CopyPacked(staging, _pendingTiles.Count - packed, packed, edge);
+            _packedAt.Clear();
+        }
+
+        private readonly List<Vector2Int> _packedAt = new List<Vector2Int>();
+
+        private void CopyPacked(Texture2D staging, int first, int count, int edge)
+        {
+            for (int i = first; i < first + count; i++)
+            {
+                var tile = _pendingTiles[i];
+                var at = _packedAt[i];
+                Graphics.CopyTexture(staging, 0, 0, at.x, at.y, tile.Width, tile.Height,
+                    Texture, tile.Layer, 0, tile.X, tile.Y);
+            }
+        }
+
+        /// <summary>Smallest power-of-two staging texture the dirty tiles pack into.</summary>
+        private int StagingEdgeFor(List<DirtyTile> tiles)
+        {
+            long area = 0;
+            int widest = 1, tallest = 1;
+            foreach (var tile in tiles)
+            {
+                area += tile.Width * tile.Height;
+                widest = Mathf.Max(widest, tile.Width);
+                tallest = Mathf.Max(tallest, tile.Height);
+            }
+            // 1.4x for the slack row packing leaves behind.
+            int edge = Mathf.CeilToInt(Mathf.Sqrt(area) * 1.4f);
+            edge = Mathf.Max(edge, Mathf.Max(widest, tallest));
+            return Mathf.Clamp(Mathf.NextPowerOfTwo(edge), 32, _textureSize);
+        }
+
+        private Texture2D GetStaging(int edge)
+        {
+            int index = 0;
+            while ((1 << index) < edge) index++;
+            _staging ??= new Texture2D[14];
+            if (_staging[index] == null)
+            {
+                _staging[index] = new Texture2D(1 << index, 1 << index, TextureFormat.R8, false, true)
+                {
+                    name = $"HappyText Atlas Staging {1 << index}",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    filterMode = FilterMode.Point,
+                };
+            }
+            return _staging[index];
         }
 
         public void Dispose()
         {
             if (Texture != null)
                 UnityEngine.Object.DestroyImmediate(Texture);
+            if (_staging != null)
+            {
+                foreach (var staging in _staging)
+                    if (staging != null) UnityEngine.Object.DestroyImmediate(staging);
+                _staging = null;
+            }
             _entries.Clear();
+            _lru.Clear();
         }
     }
 }

@@ -21,7 +21,46 @@ namespace HappyText
         private static int s_references;
 
         /// <summary>The shared atlas, creating it on first use.</summary>
-        public static GlyphAtlas Atlas => s_atlas ??= new GlyphAtlas();
+        public static GlyphAtlas Atlas => s_atlas ??= Create();
+
+        /// <summary>True when an atlas exists — asking does not create one.</summary>
+        public static bool Exists => s_atlas != null;
+
+        private static GlyphAtlas Create()
+        {
+            var settings = HappyTextSettings.Instance;
+            s_atlas = new GlyphAtlas(settings != null
+                ? settings.AtlasSettings
+                : GlyphAtlasSettings.Default);
+
+            // Prewarm after the field is assigned: the charset rasterizes into
+            // this atlas, and going through the property would recurse.
+            if (Application.isPlaying && settings != null && settings.PrewarmCharset != null)
+            {
+                var report = settings.PrewarmCharset.Prewarm(s_atlas);
+                if (report.Baked > 0) Debug.Log($"HappyText {report}");
+            }
+            return s_atlas;
+        }
+
+        /// <summary>
+        /// Rebuilds the atlas against the current project settings, throwing
+        /// away every cached tile. Only worth calling when the budget itself
+        /// changes — the editor does it when the setting is edited.
+        /// </summary>
+        public static void Reconfigure()
+        {
+            var settings = HappyTextSettings.Instance;
+            var wanted = settings != null ? settings.AtlasSettings : GlyphAtlasSettings.Default;
+            if (s_atlas != null && s_atlas.Settings.Equals(wanted)) return;
+
+            s_atlas?.Dispose();
+            s_atlas = null;
+            if (s_references == 0) return;
+
+            var rebuilt = Create();
+            if (s_material != null) s_material.SetTexture("_GlyphTex", rebuilt.Texture);
+        }
 
         /// <summary>
         /// The shared SDF material. Returns null (with an error logged once) if

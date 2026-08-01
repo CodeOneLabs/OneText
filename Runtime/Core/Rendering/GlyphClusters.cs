@@ -151,15 +151,11 @@ namespace HappyText
             int penBase = spans[anchor].Pen;
 
             int outStart = positioned.Count;
-            ulong hash = 14695981039346656037UL;
             for (int s = start; s < end; s++)
             {
                 var g = glyphs[spans[s].GlyphIndex];
                 int x = spans[s].Pen - penBase + g.XOffset;
                 positioned.Add(new PositionedGlyph(g.GlyphId, x, g.YOffset));
-                hash = (hash ^ g.GlyphId) * 1099511628211UL;
-                hash = (hash ^ (uint)x) * 1099511628211UL;
-                hash = (hash ^ (uint)g.YOffset) * 1099511628211UL;
             }
 
             return new Cluster
@@ -167,8 +163,27 @@ namespace HappyText
                 Start = outStart,
                 Count = end - start,
                 PenX = penBase,
-                Hash = (long)(hash | 0x8000000000000000UL),
+                Hash = HashOf(positioned, outStart, end - start),
             };
+        }
+
+        /// <summary>
+        /// Atlas cache key for a cluster: its glyph ids and their offsets.
+        /// Prewarming has to produce the same key a label will look up, so the
+        /// hash lives here rather than inside the splitter.
+        /// </summary>
+        public static long HashOf(List<PositionedGlyph> positioned, int start, int count)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = start; i < start + count; i++)
+            {
+                var g = positioned[i];
+                hash = (hash ^ g.GlyphId) * 1099511628211UL;
+                hash = (hash ^ (uint)g.X) * 1099511628211UL;
+                hash = (hash ^ (uint)g.Y) * 1099511628211UL;
+            }
+            // Top bit marks a cluster key, so it can never collide with a plain glyph id.
+            return (long)(hash | 0x8000000000000000UL);
         }
     }
 }
