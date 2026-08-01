@@ -40,7 +40,10 @@ namespace HappyText
     {
         private const int TextureSize = 1024;
         private const int LayerCount = 4;
-        private static readonly int[] PpemBuckets = { 24, 32, 48, 64, 96, 128, 192, 256 };
+        // Dense enough that magnification stays under ~1.2x: junction
+        // details are ~1-2px features and blur visibly beyond that.
+        private static readonly int[] PpemBuckets =
+            { 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256 };
 
         public Texture2DArray Texture { get; }
 

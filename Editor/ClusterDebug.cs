@@ -37,7 +37,7 @@ namespace HappyText.Editor
 
             var clusters = new List<GlyphClusters.Cluster>();
             var positioned = new List<PositionedGlyph>();
-            GlyphClusters.Split(font, glyphs, clusters, positioned, 100000f);
+            GlyphClusters.Split(font, glyphs, clusters, positioned, 100000f, 125f);
             Debug.Log($"CLUSTERDBG clusters={clusters.Count}");
             foreach (var cl in clusters)
                 Debug.Log($"CLUSTERDBG cluster start={cl.Start} count={cl.Count} penX={cl.PenX}");

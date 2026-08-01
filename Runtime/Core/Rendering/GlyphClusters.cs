@@ -55,10 +55,16 @@ namespace HappyText
         /// <paramref name="positioned"/> with cluster-relative glyph
         /// placements and <paramref name="clusters"/> with ranges into it.
         /// <paramref name="maxWidthUnits"/> bounds a cluster's ink width so
-        /// its tile fits the atlas.
+        /// its tile fits the atlas. <paramref name="mergeGapUnits"/> is the
+        /// interaction distance: some fonts leave a tiny real gap (a few
+        /// units) at visually-continuous joins, and any two tiles closer
+        /// than their padding reach can also blend visibly — both must
+        /// cluster together, so pass roughly twice the tile padding
+        /// converted to font units.
         /// </summary>
         public static void Split(FontData font, List<ShapedGlyph> glyphs,
-            List<Cluster> clusters, List<PositionedGlyph> positioned, float maxWidthUnits)
+            List<Cluster> clusters, List<PositionedGlyph> positioned,
+            float maxWidthUnits, float mergeGapUnits)
         {
             clusters.Clear();
             positioned.Clear();
@@ -92,7 +98,7 @@ namespace HappyText
             for (int s = 1; s <= spans.Count; s++)
             {
                 bool close = s == spans.Count
-                    || spans[s].Min > groupMax + 1f
+                    || spans[s].Min > groupMax + mergeGapUnits
                     || spans[s].Max - groupMin > maxWidthUnits;
                 if (close)
                 {

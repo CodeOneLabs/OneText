@@ -112,9 +112,12 @@ namespace HappyText.UGUI
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
             float scale = _fontSize / _font.UnitsPerEm;
+            int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
+            float unitsPerTilePixel = _font.UnitsPerEm / (float)ppem;
             // A cluster's merged tile must fit the atlas; cap its ink width.
-            float maxClusterUnits =
-                1000f * _font.UnitsPerEm / GlyphAtlas.QuantizePixelsPerEm(_fontSize);
+            float maxClusterUnits = 1000f * unitsPerTilePixel;
+            // Glyphs whose tiles could visually interact must share a cluster.
+            float mergeGapUnits = 2f * GlyphRasterizer.Padding * unitsPerTilePixel;
 
             var rect = GetPixelAdjustedRect();
             float penX = rect.xMin;
@@ -133,7 +136,7 @@ namespace HappyText.UGUI
                     run.IsRightToLeft ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
                     _glyphs);
 
-                GlyphClusters.Split(_font, _glyphs, _clusters, _positioned, maxClusterUnits);
+                GlyphClusters.Split(_font, _glyphs, _clusters, _positioned, maxClusterUnits, mergeGapUnits);
                 foreach (var cluster in _clusters)
                 {
                     var loc = _atlas.GetOrAddCluster(_font, _fontSize,
