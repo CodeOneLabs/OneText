@@ -53,18 +53,28 @@ Shader "HappyText/SDF"
 
             UNITY_DECLARE_TEX2DARRAY(_GlyphTex);
 
+            // Joint strips: where two glyph quads overlap (connected scripts
+            // like Arabic), the mesh emits one strip that samples BOTH glyph
+            // tiles and merges at the distance level (max) before a single
+            // antialiasing step. Blending two half-covered edges would leave
+            // a seam (1-(1-0.5)^2 = 0.75 coverage); max-of-distances doesn't.
+            // Regular quads carry identical A/B data, so one shader serves both.
             struct appdata
             {
                 float4 vertex : POSITION;
                 float4 color : COLOR;
-                float4 uv : TEXCOORD0; // xy = atlas uv, z = layer
+                float4 uvA : TEXCOORD0; // xy = tile uv A, z = layer A, w = A's valid v-min
+                float4 uvB : TEXCOORD1; // xy = tile uv B, z = layer B, w = B's valid v-min
+                float4 valid : TEXCOORD2; // x = A's valid v-max, y = B's valid v-max
             };
 
             struct v2f
             {
                 float4 pos : SV_POSITION;
                 fixed4 color : COLOR;
-                float3 uv : TEXCOORD0;
+                float4 uvA : TEXCOORD0;
+                float4 uvB : TEXCOORD1;
+                float2 vmax : TEXCOORD2;
             };
 
             v2f vert(appdata v)
@@ -72,13 +82,22 @@ Shader "HappyText/SDF"
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.color = v.color;
-                o.uv = v.uv.xyz;
+                o.uvA = v.uvA;
+                o.uvB = v.uvB;
+                o.vmax = v.valid.xy;
                 return o;
             }
 
             fixed4 frag(v2f i) : SV_Target
             {
-                float d = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, i.uv).r;
+                // Outside a tile's own v-range the extrapolated uv would read
+                // a neighboring tile; gate that contribution to zero instead.
+                float inA = step(i.uvA.w, i.uvA.y) * step(i.uvA.y, i.vmax.x);
+                float inB = step(i.uvB.w, i.uvB.y) * step(i.uvB.y, i.vmax.y);
+                float dA = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, i.uvA.xyz).r * inA;
+                float dB = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, i.uvB.xyz).r * inB;
+                float d = max(dA, dB);
+
                 float w = max(fwidth(d), 1e-4);
                 float coverage = smoothstep(0.5 - w, 0.5 + w, d);
                 fixed4 c = i.color;

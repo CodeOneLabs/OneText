@@ -84,8 +84,33 @@ namespace HappyText.UGUI
                 material = _sdfMaterial;
             }
             _sdfMaterial.SetTexture("_GlyphTex", _atlas.Texture);
+
+            // Joint strips carry per-vertex data in TEXCOORD1/2, which the
+            // canvas strips out unless explicitly enabled.
+            var owningCanvas = canvas;
+            if (owningCanvas != null)
+            {
+                owningCanvas.additionalShaderChannels |=
+                    AdditionalCanvasShaderChannels.TexCoord1 |
+                    AdditionalCanvasShaderChannels.TexCoord2;
+            }
             return _font.IsValid;
         }
+
+        private struct QuadInfo
+        {
+            public bool HasPixels;
+            public float XMin, XMax, YMin, YMax;
+            public Rect Uv;
+            public int Layer;
+
+            public float U(float x) => Uv.xMin + (x - XMin) / (XMax - XMin) * Uv.width;
+            public float V(float y) => Uv.yMin + (y - YMin) / (YMax - YMin) * Uv.height;
+        }
+
+        private static readonly Vector3 s_Normal = new Vector3(0f, 0f, -1f);
+        private static readonly Vector4 s_Tangent = new Vector4(1f, 0f, 0f, -1f);
+        private readonly List<QuadInfo> _quads = new List<QuadInfo>();
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
@@ -101,30 +126,98 @@ namespace HappyText.UGUI
             float baseline = rect.center.y;
             var c = (Color32)color;
 
+            // Pass 1: place quads.
+            _quads.Clear();
             foreach (var glyph in _glyphs)
             {
                 var loc = _atlas.GetOrAdd(_font, glyph.GlyphId);
+                var quad = new QuadInfo { HasPixels = loc.HasPixels };
                 if (loc.HasPixels)
                 {
-                    float x = penX + (glyph.XOffset + loc.OriginUnits.x) * scale;
-                    float y = baseline + (glyph.YOffset + loc.OriginUnits.y) * scale;
-                    float w = loc.SizeUnits.x * scale;
-                    float h = loc.SizeUnits.y * scale;
-                    var uv = loc.UvRect;
-
-                    int start = vh.currentVertCount;
-                    vh.AddVert(new Vector3(x, y), c, new Vector4(uv.xMin, uv.yMin, loc.Layer, 0));
-                    vh.AddVert(new Vector3(x, y + h), c, new Vector4(uv.xMin, uv.yMax, loc.Layer, 0));
-                    vh.AddVert(new Vector3(x + w, y + h), c, new Vector4(uv.xMax, uv.yMax, loc.Layer, 0));
-                    vh.AddVert(new Vector3(x + w, y), c, new Vector4(uv.xMax, uv.yMin, loc.Layer, 0));
-                    vh.AddTriangle(start, start + 1, start + 2);
-                    vh.AddTriangle(start, start + 2, start + 3);
+                    quad.XMin = penX + (glyph.XOffset + loc.OriginUnits.x) * scale;
+                    quad.YMin = baseline + (glyph.YOffset + loc.OriginUnits.y) * scale;
+                    quad.XMax = quad.XMin + loc.SizeUnits.x * scale;
+                    quad.YMax = quad.YMin + loc.SizeUnits.y * scale;
+                    quad.Uv = loc.UvRect;
+                    quad.Layer = loc.Layer;
                 }
-
+                _quads.Add(quad);
                 penX += glyph.XAdvance * scale;
             }
 
+            // Pass 2: emit. Where neighboring quads overlap in x (connected
+            // scripts, marks), the overlap becomes a dual-sampled joint strip
+            // so the shader can union the two SDFs seamlessly; each glyph's
+            // remaining x-range is emitted as regular single-sample segments.
+            for (int i = 0; i < _quads.Count; i++)
+            {
+                var quad = _quads[i];
+                if (!quad.HasPixels) continue;
+
+                bool prevOverlaps = TryGetStrip(i - 1, i, out float ps0, out float ps1);
+                bool nextOverlaps = TryGetStrip(i, i + 1, out float ns0, out float ns1);
+
+                float ownStart = quad.XMin;
+                if (prevOverlaps)
+                {
+                    EmitSegment(vh, quad, ownStart, ps0, c); // left of prev strip (marks)
+                    ownStart = ps1;
+                }
+                float ownEnd = nextOverlaps ? ns0 : quad.XMax;
+                EmitSegment(vh, quad, ownStart, ownEnd, c);
+                if (nextOverlaps)
+                {
+                    EmitSegment(vh, quad, ns1, quad.XMax, c); // right of next strip (marks)
+                    EmitStrip(vh, quad, _quads[i + 1], ns0, ns1, c);
+                }
+            }
+
             _atlas.Flush();
+        }
+
+        private bool TryGetStrip(int a, int b, out float x0, out float x1)
+        {
+            x0 = x1 = 0f;
+            if (a < 0 || b >= _quads.Count) return false;
+            if (!_quads[a].HasPixels || !_quads[b].HasPixels) return false;
+            x0 = Mathf.Max(_quads[a].XMin, _quads[b].XMin);
+            x1 = Mathf.Min(_quads[a].XMax, _quads[b].XMax);
+            return x1 > x0;
+        }
+
+        private void EmitSegment(VertexHelper vh, in QuadInfo q, float x0, float x1, Color32 c)
+        {
+            if (x1 <= x0) return;
+            int start = vh.currentVertCount;
+            AddVert(vh, q, q, x0, q.YMin, c);
+            AddVert(vh, q, q, x0, q.YMax, c);
+            AddVert(vh, q, q, x1, q.YMax, c);
+            AddVert(vh, q, q, x1, q.YMin, c);
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start, start + 2, start + 3);
+        }
+
+        private void EmitStrip(VertexHelper vh, in QuadInfo a, in QuadInfo b, float x0, float x1, Color32 c)
+        {
+            float y0 = Mathf.Min(a.YMin, b.YMin);
+            float y1 = Mathf.Max(a.YMax, b.YMax);
+            int start = vh.currentVertCount;
+            AddVert(vh, a, b, x0, y0, c);
+            AddVert(vh, a, b, x0, y1, c);
+            AddVert(vh, a, b, x1, y1, c);
+            AddVert(vh, a, b, x1, y0, c);
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start, start + 2, start + 3);
+        }
+
+        private static void AddVert(VertexHelper vh, in QuadInfo a, in QuadInfo b, float x, float y, Color32 c)
+        {
+            // v is linearly extrapolated outside each quad's own y-range; the
+            // shader zeroes contributions outside [uv.w, valid vmax].
+            var uvA = new Vector4(a.U(x), a.V(y), a.Layer, a.Uv.yMin);
+            var uvB = new Vector4(b.U(x), b.V(y), b.Layer, b.Uv.yMin);
+            var valid = new Vector4(a.Uv.yMax, b.Uv.yMax, 0f, 0f);
+            vh.AddVert(new Vector3(x, y), c, uvA, uvB, valid, Vector4.zero, s_Normal, s_Tangent);
         }
     }
 }

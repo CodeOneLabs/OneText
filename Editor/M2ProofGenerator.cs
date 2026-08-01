@@ -118,6 +118,37 @@ namespace HappyText.Editor
             return label;
         }
 
+        /// <summary>Large-type render for inspecting joint seams up close.</summary>
+        public static void SeamProof()
+        {
+            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            const int W = 1500, H = 560;
+
+            var camGo = new GameObject("SeamCamera");
+            var cam = camGo.AddComponent<Camera>();
+            cam.backgroundColor = new Color(0.12f, 0.12f, 0.14f, 1f);
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
+            cam.targetTexture = rt;
+
+            var canvasGo = new GameObject("SeamCanvas");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+
+            CreateLabel(canvasGo.transform, ArabicFont, "ورحمة الله", 250f, 0f);
+
+            Canvas.ForceUpdateCanvases();
+            cam.Render();
+            Save(rt, Path.Combine(outDir, "happytext-m3-seam.png"), W, H);
+
+            cam.targetTexture = null;
+            UnityEngine.Object.DestroyImmediate(rt);
+            UnityEngine.Object.DestroyImmediate(canvasGo);
+            UnityEngine.Object.DestroyImmediate(camGo);
+            Debug.Log("Seam proof written");
+        }
+
         /// <summary>
         /// Isolates why the label draws nothing: counts generated vertices via
         /// reflection, inspects the CanvasRenderer's material, and renders one
