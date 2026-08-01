@@ -16,8 +16,19 @@ namespace HappyText.UGUI
     /// <c>&lt;link=id&gt;</c> ranges all line up with what is drawn.
     /// </summary>
     [AddComponentMenu("HappyText/HappyText Label")]
-    public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement, IPointerClickHandler
+    public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement, IPointerClickHandler,
+        StyleInvalidation.IStyleUser
     {
+        [Tooltip("Base style asset. The label stores the reference, not a copy — editing the " +
+                 "style updates every label using it, in the editor and at runtime.")]
+        [SerializeField] private HappyTextStyle _style;
+
+        [Tooltip("Styles <style=name> may reference. The asset's own name is the name markup uses.")]
+        [SerializeField] private List<HappyTextStyle> _namedStyles = new List<HappyTextStyle>();
+
+        [Tooltip("Fonts <font=name> may reference, by asset name.")]
+        [SerializeField] private List<HappyFontAsset> _namedFonts = new List<HappyFontAsset>();
+
         [Tooltip("Font asset to render with. Create one from any .ttf/.otf: " +
                  "right-click the font file, HappyText > Create Font Asset.")]
         [SerializeField] private HappyFontAsset _font;
@@ -48,6 +59,7 @@ namespace HappyText.UGUI
         private TextLayoutEngine _engine;
         private bool _atlasHeld; // this label's reference to the shared atlas
         private readonly List<FontVariation> _variations = new List<FontVariation>();
+        private readonly List<FontVariation> _styleVariations = new List<FontVariation>();
         private readonly TextLayoutResult _layout = new TextLayoutResult();
         private readonly TextLayoutResult _measure = new TextLayoutResult();
         private readonly List<TextLink> _links = new List<TextLink>();
@@ -186,14 +198,99 @@ namespace HappyText.UGUI
             // Tiles move when the atlas compacts or evicts; a baked mesh holds
             // their UVs and has to be told.
             AtlasInvalidation.Register(this);
+            // And a style is a reference, so editing the asset has to reach the
+            // labels pointing at it.
+            StyleInvalidation.Register(this);
             EnsureMaterial();
         }
 
         protected override void OnDisable()
         {
             AtlasInvalidation.Unregister(this);
+            StyleInvalidation.Unregister(this);
             base.OnDisable();
         }
+
+        // --------------------------------------------------------- named styles
+
+        /// <summary>The base style this label renders with, or null.</summary>
+        public HappyTextStyle Style
+        {
+            get => _style;
+            set
+            {
+                _style = value;
+                OnStyleChanged();
+            }
+        }
+
+        /// <summary>Styles <c>&lt;style=name&gt;</c> can reference.</summary>
+        public IList<HappyTextStyle> NamedStyles => _namedStyles;
+
+        bool StyleInvalidation.IStyleUser.UsesStyle(HappyTextStyle style)
+        {
+            if (style == null) return false;
+            if (References(_style, style)) return true;
+            foreach (var named in _namedStyles)
+                if (References(named, style)) return true;
+            return false;
+        }
+
+        // A style that extends the changed one is affected too — that is what
+        // one level of inheritance is for.
+        private static bool References(HappyTextStyle held, HappyTextStyle changed) =>
+            held != null && (held == changed || held.Extends == changed);
+
+        void StyleInvalidation.IStyleUser.OnStyleChanged() => OnStyleChanged();
+
+        private void OnStyleChanged()
+        {
+            // A style can change the font, so the stack is rebuilt rather than
+            // reused: the alternative is a label rendering last frame's face.
+            ReleaseFonts();
+            _parsedFrom = null;
+            SetVerticesDirty();
+            SetLayoutDirty();
+        }
+
+        /// <summary>Index of a named style by asset name, or -1.</summary>
+        private int NamedStyleIndex(string name)
+        {
+            for (int i = 0; i < _namedStyles.Count; i++)
+                if (_namedStyles[i] != null && _namedStyles[i].name == name) return i;
+            return -1;
+        }
+
+        private int NamedFontIndex(string name)
+        {
+            for (int i = 0; i < _namedFonts.Count; i++)
+                if (_namedFonts[i] != null && _namedFonts[i].name == name) return i;
+            return -1;
+        }
+
+        private FontData NamedFont(int index) =>
+            index >= 0 && index < _namedFonts.Count && _namedFonts[index] != null
+                ? _namedFonts[index].Font
+                : null;
+
+        private TextStyle ApplyNamedStyle(int index, TextStyle style)
+        {
+            if (index < 0 || index >= _namedStyles.Count) return style;
+            var named = _namedStyles[index];
+            return named != null ? named.Apply(style) : style;
+        }
+
+        /// <summary>The label's own size, with its base style applied.</summary>
+        private float EffectiveFontSize =>
+            _style != null && _style.Sets(HappyTextStyle.Fields.Size) ? _style.FontSize : _fontSize;
+
+        private float EffectiveLineSpacing =>
+            _style != null && _style.Sets(HappyTextStyle.Fields.LineSpacing)
+                ? _style.LineSpacing
+                : _lineSpacing;
+
+        private Color EffectiveColor =>
+            _style != null && _style.Sets(HappyTextStyle.Fields.Color) ? _style.Color * color : color;
 
         protected override void OnDestroy()
         {
@@ -232,7 +329,7 @@ namespace HappyText.UGUI
 
             if (_richText && RichTextParser.MightHaveMarkup(_text))
             {
-                RichTextParser.Parse(_text, _markup);
+                RichTextParser.Parse(_text, _markup, NamedStyleIndex, NamedFontIndex);
                 _displayText = _markup.Text;
                 _links.Clear();
                 _links.AddRange(_markup.Links);
@@ -355,8 +452,29 @@ namespace HappyText.UGUI
             else
             {
                 var settings = HappyTextSettings.Instance;
-                var main = _font != null ? _font : settings != null ? settings.DefaultFont : null;
-                if (main != null) _fonts.Add(main.GetVariant(_variations));
+                // A style's font wins over the label's own field: that is what
+                // makes swapping a style swap the typeface everywhere, which is
+                // the localisation payoff M10 leans on.
+                var styleFont = _style != null && _style.Sets(HappyTextStyle.Fields.Font)
+                    ? _style.Font
+                    : null;
+                var main = styleFont != null ? styleFont
+                    : _font != null ? _font
+                    : settings != null ? settings.DefaultFont : null;
+                if (main != null)
+                {
+                    // A style's axis settings sit under the label's own: the
+                    // label is the more specific instruction.
+                    var axes = _variations;
+                    if (axes.Count == 0 && _style != null &&
+                        _style.Sets(HappyTextStyle.Fields.Variations))
+                    {
+                        _styleVariations.Clear();
+                        _styleVariations.AddRange(_style.Variations);
+                        axes = _styleVariations;
+                    }
+                    _fonts.Add(main.GetVariant(axes));
+                }
 
                 foreach (var asset in _fallbackFonts)
                     if (asset != null) _fonts.Add(asset.Font);
@@ -373,14 +491,16 @@ namespace HappyText.UGUI
             new TextLayoutSettings
             {
                 Fonts = _fonts,
-                FontSize = _fontSize,
+                FontSize = EffectiveFontSize,
                 MaxWidth = maxWidth,
                 MaxHeight = maxHeight,
                 Alignment = _alignment,
                 Wrap = _wrap,
                 Overflow = _overflow,
-                LineSpacing = _lineSpacing,
+                LineSpacing = EffectiveLineSpacing,
                 BaseDirection = BidiAlgorithm.AutoDirection,
+                ResolveFontOverride = NamedFont,
+                ResolveNamedStyle = ApplyNamedStyle,
                 Spans = Spans,
                 Alignments = _markup.HasMarkup && _markup.Alignments.Count > 0
                     ? _markup.Alignments
@@ -503,7 +623,115 @@ namespace HappyText.UGUI
         private static readonly Vector4 s_UnusedSample = new Vector4(0f, 0f, -1f, 0f);
         private readonly List<GlyphClusters.Cluster> _clusters = new List<GlyphClusters.Cluster>();
         private readonly List<PositionedGlyph> _positioned = new List<PositionedGlyph>();
+        private readonly List<TextQuad> _quads = new List<TextQuad>();
         private long _meshHeapMark;
+
+        /// <summary>
+        /// The tiles this label last drew, in draw order. Read-only, and only
+        /// valid after a rebuild — but it is the finished geometry, addressed by
+        /// grapheme cluster, which is what an animator wants and what no
+        /// TMP-based one could get.
+        /// </summary>
+        public IReadOnlyList<TextQuad> Quads => _quads;
+
+        /// <summary>
+        /// Writes the collected tiles into the mesh, applying reveal and the
+        /// quad modifier. Split out from the build so the two costs stay
+        /// distinguishable: laying text out is expensive, moving finished quads
+        /// is not, and an animation that re-lays out every frame is the mistake
+        /// this whole seam exists to prevent.
+        /// </summary>
+        private void EmitQuads(VertexHelper vh)
+        {
+            long emitStartedAt = AtlasDiagnostics.Now;
+            var context = new TextQuadContext(_layout, _layout.GraphemeCount, _animationTime);
+
+            for (int i = 0; i < _quads.Count; i++)
+            {
+                var quad = _quads[i];
+
+                // Reveal is by grapheme cluster, and a tile is shown only once
+                // every cluster it covers has been revealed. A merged tile holds
+                // a joined group as one seam-free field: showing it early would
+                // reveal letters that have not had their turn, and clipping it
+                // would cut a ligature in half, which is not a thing a reader
+                // can be shown.
+                if (_maxVisibleGraphemes >= 0 && quad.LastGrapheme >= _maxVisibleGraphemes) continue;
+
+                if (_modifier != null && !_modifier.Modify(ref quad, context)) continue;
+                if (quad.Color.a == 0) continue;
+
+                EmitQuad(vh, quad.Position.x, quad.Position.y, quad.Size.x, quad.Size.y,
+                    quad.UvRect, quad.Layer, quad.Color);
+            }
+            AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
+        }
+
+        // -------------------------------------------------------------- reveal
+
+        [Tooltip("Grapheme clusters to draw; -1 draws all. This is the typewriter primitive: " +
+                 "in shaped text 'one character' is a cluster, not a char.")]
+        [SerializeField] private int _maxVisibleGraphemes = -1;
+
+        private ITextQuadModifier _modifier;
+        private float _animationTime;
+
+        /// <summary>
+        /// How many grapheme clusters to draw; -1 (the default) draws all.
+        ///
+        /// Grapheme clusters, not characters, because "one character at a time"
+        /// is not a thing in shaped text: an Arabic ligature is two characters
+        /// in one glyph, a Hangul syllable is three, a flag is four. Setting
+        /// this does not re-lay the text out — only the mesh is rebuilt.
+        /// </summary>
+        public int MaxVisibleGraphemes
+        {
+            get => _maxVisibleGraphemes;
+            set
+            {
+                int clamped = value < 0 ? -1 : value;
+                if (_maxVisibleGraphemes == clamped) return;
+                _maxVisibleGraphemes = clamped;
+                SetVerticesDirty();
+            }
+        }
+
+        /// <summary>Grapheme clusters in the laid-out text — the reveal's end.</summary>
+        public int GraphemeCount => EnsureLayout().GraphemeCount;
+
+        /// <summary>
+        /// A post-layout pass over this label's tiles. Null for none.
+        ///
+        /// The modifier may move, scale, rotate and tint; it may not change what
+        /// the text says or where it wraps, because it runs after both were
+        /// decided. That restriction is the feature: text that is merely moving
+        /// costs vertex writes, not a rebuild.
+        /// </summary>
+        public ITextQuadModifier QuadModifier
+        {
+            get => _modifier;
+            set
+            {
+                _modifier = value;
+                SetVerticesDirty();
+            }
+        }
+
+        /// <summary>
+        /// Time handed to the quad modifier. The frontend does not advance it —
+        /// whatever drives the animation does, so a paused game pauses the text
+        /// without the text having to know what "paused" means.
+        /// </summary>
+        public float AnimationTime
+        {
+            get => _animationTime;
+            set
+            {
+                if (Mathf.Approximately(_animationTime, value)) return;
+                _animationTime = value;
+                SetVerticesDirty();
+            }
+        }
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
@@ -533,12 +761,14 @@ namespace HappyText.UGUI
                 _meshHeapMark = afterLayout;
             }
 
-            var color32 = (Color32)color;
+            var color32 = (Color32)EffectiveColor;
             // Fetched per rebuild, not cached: changing the atlas budget in
             // Project Settings replaces the atlas underneath us.
             var atlas = SharedGlyphAtlas.Atlas;
-            CharsetRecorder.Record(DisplayText, _fontSize);
+            CharsetRecorder.Record(DisplayText, EffectiveFontSize);
 
+            _quads.Clear();
+            int runIndex = 0;
             foreach (var run in _layout.Runs)
             {
                 var font = run.Font;
@@ -546,7 +776,7 @@ namespace HappyText.UGUI
                 // size from the one the label was configured with, and the
                 // atlas density bucket has to follow it or the tile is fetched
                 // at the wrong resolution.
-                float runSize = run.FontSize > 0f ? run.FontSize : _fontSize;
+                float runSize = run.FontSize > 0f ? run.FontSize : EffectiveFontSize;
                 int runPpem = GlyphAtlas.QuantizePixelsPerEm(runSize);
                 float scale = runSize / font.UnitsPerEm;
                 var runColor = run.Style.HasColor ? Multiply(color32, run.Style.Color) : color32;
@@ -582,15 +812,26 @@ namespace HappyText.UGUI
                     AtlasDiagnostics.Add(ref AtlasDiagnostics.LookupTicks, lookupStartedAt);
                     if (!loc.HasPixels) continue;
 
-                    long emitStartedAt = AtlasDiagnostics.Now;
-                    float x = penX + (cluster.PenX + loc.OriginUnits.x) * scale;
-                    float y = baseline + loc.OriginUnits.y * scale;
-                    EmitQuad(vh, x, y,
-                        loc.SizeUnits.x * scale, loc.SizeUnits.y * scale,
-                        loc.UvRect, loc.Layer, runColor);
-                    AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
+                    _quads.Add(new TextQuad
+                    {
+                        Position = new Vector2(
+                            penX + (cluster.PenX + loc.OriginUnits.x) * scale,
+                            baseline + loc.OriginUnits.y * scale),
+                        Size = new Vector2(loc.SizeUnits.x * scale, loc.SizeUnits.y * scale),
+                        UvRect = loc.UvRect,
+                        Layer = loc.Layer,
+                        Color = runColor,
+                        FirstGrapheme = _layout.GraphemeAt(cluster.TextStart),
+                        LastGrapheme = _layout.GraphemeAt(Mathf.Max(cluster.TextStart, cluster.TextEnd - 1)),
+                        RunIndex = runIndex,
+                        Baseline = baseline,
+                        Style = run.Style,
+                    });
                 }
+                runIndex++;
             }
+
+            EmitQuads(vh);
 
             if (AtlasDiagnostics.Enabled)
             {

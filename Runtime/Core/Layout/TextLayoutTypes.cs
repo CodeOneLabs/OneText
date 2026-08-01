@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace HappyText
 {
@@ -206,11 +207,44 @@ namespace HappyText
         /// <summary>True if <see cref="TextOverflow"/> dropped any line.</summary>
         public bool Truncated;
 
+        /// <summary>
+        /// Start index of every grapheme cluster in the laid-out text, in
+        /// logical order, plus a terminator at the text's length.
+        ///
+        /// The engine publishes this because only the engine knows it, and
+        /// everything above needs it: "one character at a time" is not a thing
+        /// in shaped text. An Arabic ligature is two characters in one glyph, a
+        /// Hangul syllable is three, and a flag emoji is four — revealing half
+        /// of any of them is nonsense. A typewriter counts these, not chars.
+        /// </summary>
+        public readonly List<int> GraphemeStarts = new List<int>();
+
+        /// <summary>Number of grapheme clusters in the laid-out text.</summary>
+        public int GraphemeCount => Mathf.Max(0, GraphemeStarts.Count - 1);
+
+        /// <summary>
+        /// The grapheme cluster a text index falls in, clamped into range.
+        /// Binary search: the table is sorted by construction.
+        /// </summary>
+        public int GraphemeAt(int textIndex)
+        {
+            if (GraphemeStarts.Count == 0) return 0;
+            int lo = 0, hi = GraphemeStarts.Count - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (GraphemeStarts[mid] <= textIndex) lo = mid;
+                else hi = mid - 1;
+            }
+            return Mathf.Clamp(lo, 0, Mathf.Max(0, GraphemeStarts.Count - 2));
+        }
+
         public void Clear()
         {
             Glyphs.Clear();
             Runs.Clear();
             Lines.Clear();
+            GraphemeStarts.Clear();
             Width = 0f;
             Height = 0f;
             FontSize = 0f;

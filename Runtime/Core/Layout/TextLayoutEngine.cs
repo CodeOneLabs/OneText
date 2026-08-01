@@ -64,6 +64,16 @@ namespace HappyText
             Array.Clear(_graphemeStart, 0, n + 1);
             foreach (int boundary in _graphemes) _graphemeStart[boundary] = true;
 
+            // Published for anything that has to count units of text a reader
+            // would call "one character" — reveal, carets, per-cluster effects.
+            // Only the engine knows where these fall, so only the engine can
+            // say; reconstructing it from the outside is what every animation
+            // layer on TMP had to do, and could not once ligatures appeared.
+            result.GraphemeStarts.Clear();
+            foreach (int boundary in _graphemes)
+                if (boundary < n) result.GraphemeStarts.Add(boundary);
+            result.GraphemeStarts.Add(n);
+
             float cursorY = 0f;
             for (int paragraphStart = 0; paragraphStart < n;)
             {

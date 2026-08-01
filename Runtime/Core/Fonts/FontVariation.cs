@@ -4,10 +4,13 @@ namespace HappyText
     /// One OpenType variation axis setting, e.g. <c>("wght", 700)</c>.
     /// Tags are the four-character axis tags from the font's fvar table.
     /// </summary>
-    public readonly struct FontVariation
+    // Serializable, and therefore not readonly: Unity does not serialize
+    // readonly fields, and a style asset has to be able to store axis settings.
+    [System.Serializable]
+    public struct FontVariation
     {
-        public readonly string Tag;
-        public readonly float Value;
+        public string Tag;
+        public float Value;
 
         public FontVariation(string tag, float value)
         {

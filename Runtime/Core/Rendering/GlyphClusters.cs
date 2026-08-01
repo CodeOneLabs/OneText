@@ -39,6 +39,14 @@ namespace HappyText
 
             /// <summary>Content hash for atlas caching (glyph ids + offsets).</summary>
             public long Hash;
+
+            /// <summary>
+            /// Source text this tile came from, as UTF-16 indices [Start, End).
+            /// A merged tile can cover several characters — that is the point of
+            /// merging — so anything counting units of text (reveal, effects,
+            /// carets) needs the range rather than a single index.
+            /// </summary>
+            public int TextStart, TextEnd;
         }
 
         private struct InkSpan
@@ -154,11 +162,14 @@ namespace HappyText
             int penBase = spans[anchor].Pen;
 
             int outStart = positioned.Count;
+            int textStart = int.MaxValue, textEnd = int.MinValue;
             for (int s = start; s < end; s++)
             {
                 var g = glyphs[spans[s].GlyphIndex];
                 int x = spans[s].Pen - penBase + g.XOffset;
                 positioned.Add(new PositionedGlyph(g.GlyphId, x, g.YOffset));
+                if (g.Cluster < textStart) textStart = g.Cluster;
+                if (g.Cluster > textEnd) textEnd = g.Cluster;
             }
 
             return new Cluster
@@ -167,6 +178,10 @@ namespace HappyText
                 Count = end - start,
                 PenX = penBase,
                 Hash = HashOf(positioned, outStart, end - start),
+                TextStart = textStart,
+                // Exclusive, and the shaper reports a cluster per character
+                // start, so the last one still spans at least itself.
+                TextEnd = textEnd + 1,
             };
         }
 
