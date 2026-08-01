@@ -50,6 +50,9 @@ namespace HappyText
 
         [System.ThreadStatic] private static List<InkSpan> t_spans;
 
+        private static readonly System.Comparison<InkSpan> s_byInkStart =
+            (a, b) => a.Min.CompareTo(b.Min);
+
         /// <summary>
         /// Interaction distance for clustering, in font units: how close two
         /// glyphs' ink has to be before they must be baked as one tile.
@@ -115,7 +118,7 @@ namespace HappyText
 
             // Interval union: sort by ink start, then merge while overlapping
             // (or nearly touching) and under the width cap.
-            spans.Sort((a, b) => a.Min.CompareTo(b.Min));
+            spans.Sort(s_byInkStart);
 
             int groupStart = 0;
             float groupMin = spans[0].Min, groupMax = spans[0].Max;

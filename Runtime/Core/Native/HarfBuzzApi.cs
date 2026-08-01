@@ -48,6 +48,10 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int hb_font_get_nominal_glyph(IntPtr font, uint unicode, out uint glyph);
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_font_get_glyph_extents(IntPtr font, uint glyph,
+            out HBGlyphExtents extents);
+
         // --- variable fonts ---
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -146,6 +150,16 @@ namespace HappyText.Native
         public uint Cluster;   // UTF-16 code-unit index into the source string
         public uint Var1;
         public uint Var2;
+    }
+
+    /// <summary>
+    /// A glyph's ink box. Y grows upward, so <see cref="Height"/> is negative:
+    /// the box runs from the bearing downward.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBGlyphExtents
+    {
+        public int XBearing, YBearing, Width, Height;
     }
 
     /// <summary>hb_font_extents_t: three metrics plus nine private fields.</summary>

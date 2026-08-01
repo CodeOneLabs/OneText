@@ -169,33 +169,56 @@ namespace HappyText
         /// <summary>
         /// Ink bounding box of a glyph in font units (cached). Returns false
         /// for glyphs without contours (spaces, controls).
+        ///
+        /// This asks HarfBuzz for the box directly rather than flattening the
+        /// outline to measure it. Clustering calls this for every glyph of
+        /// every line, and a font's glyphs are not all resident: in a CJK chat
+        /// stream the misses alone cost about as much as rasterizing, for a
+        /// number the font already stores. The outline walk stays as a
+        /// fallback for faces whose extents HarfBuzz cannot report.
         /// </summary>
         public bool TryGetInkBounds(uint glyphId, out Vector2 min, out Vector2 max)
         {
             _inkBounds ??= new Dictionary<uint, (Vector2, Vector2, bool)>();
             if (!_inkBounds.TryGetValue(glyphId, out var cached))
             {
-                s_boundsScratch.Clear();
-                OutlineExtractor.Extract(this, glyphId, s_boundsScratch);
-                var lo = new Vector2(float.MaxValue, float.MaxValue);
-                var hi = new Vector2(float.MinValue, float.MinValue);
-                bool hasInk = false;
-                foreach (var contour in s_boundsScratch.Contours)
-                {
-                    if (contour.Count < 2) continue;
-                    hasInk = true;
-                    foreach (var p in contour)
-                    {
-                        lo = Vector2.Min(lo, p);
-                        hi = Vector2.Max(hi, p);
-                    }
-                }
-                cached = (lo, hi, hasInk);
+                cached = HarfBuzzApi.hb_font_get_glyph_extents(Font, glyphId, out var extents) != 0
+                    ? FromExtents(extents)
+                    : FromOutline(glyphId);
                 _inkBounds[glyphId] = cached;
             }
             min = cached.min;
             max = cached.max;
             return cached.hasInk;
+        }
+
+        private static (Vector2, Vector2, bool) FromExtents(HBGlyphExtents e)
+        {
+            // Height runs downward from the bearing.
+            var lo = new Vector2(e.XBearing, e.YBearing + e.Height);
+            var hi = new Vector2(e.XBearing + e.Width, e.YBearing);
+            bool hasInk = e.Width != 0 && e.Height != 0;
+            return (lo, hi, hasInk);
+        }
+
+        private (Vector2, Vector2, bool) FromOutline(uint glyphId)
+        {
+            s_boundsScratch.Clear();
+            OutlineExtractor.Extract(this, glyphId, s_boundsScratch);
+            var lo = new Vector2(float.MaxValue, float.MaxValue);
+            var hi = new Vector2(float.MinValue, float.MinValue);
+            bool hasInk = false;
+            foreach (var contour in s_boundsScratch.Contours)
+            {
+                if (contour.Count < 2) continue;
+                hasInk = true;
+                foreach (var p in contour)
+                {
+                    lo = Vector2.Min(lo, p);
+                    hi = Vector2.Max(hi, p);
+                }
+            }
+            return (lo, hi, hasInk);
         }
 
         public void Dispose()

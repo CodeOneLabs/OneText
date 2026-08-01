@@ -526,24 +526,32 @@ namespace HappyText.UGUI
                 // Each cluster of ink-overlapping glyphs bakes as ONE merged SDF,
                 // so joints between connected glyphs live in the field's interior —
                 // there is no boundary left to seam.
+                long splitStartedAt = AtlasDiagnostics.Now;
                 GlyphClusters.Split(font, _layout.Glyphs, run.GlyphStart, run.GlyphCount,
                     _clusters, _positioned, maxClusterUnits, mergeGapUnits);
+                AtlasDiagnostics.Add(ref AtlasDiagnostics.SplitTicks, splitStartedAt);
 
                 // Bake everything this run is missing in one dispatch: a job per
                 // glyph spends more on scheduling than on the field itself.
+                long lookupStartedAt = AtlasDiagnostics.Now;
                 atlas.PrepareClusters(font, _fontSize, _positioned, _clusters);
+                AtlasDiagnostics.Add(ref AtlasDiagnostics.LookupTicks, lookupStartedAt);
 
                 foreach (var cluster in _clusters)
                 {
+                    lookupStartedAt = AtlasDiagnostics.Now;
                     var loc = atlas.GetOrAddCluster(font, _fontSize,
                         _positioned, cluster.Start, cluster.Count, cluster.Hash);
+                    AtlasDiagnostics.Add(ref AtlasDiagnostics.LookupTicks, lookupStartedAt);
                     if (!loc.HasPixels) continue;
 
+                    long emitStartedAt = AtlasDiagnostics.Now;
                     float x = penX + (cluster.PenX + loc.OriginUnits.x) * scale;
                     float y = baseline + loc.OriginUnits.y * scale;
                     EmitQuad(vh, x, y,
                         loc.SizeUnits.x * scale, loc.SizeUnits.y * scale,
                         loc.UvRect, loc.Layer, color32);
+                    AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
                 }
             }
 

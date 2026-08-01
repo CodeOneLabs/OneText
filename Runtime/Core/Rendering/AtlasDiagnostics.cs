@@ -16,6 +16,7 @@ namespace HappyText
 
         public static long RebuildTicks, RebuildCount;
         public static long LayoutTicks, LayoutCount;
+        public static long SplitTicks, LookupTicks, EmitTicks;
         public static long OutlineTicks, OutlineCount;
         public static long RasterizeTicks, RasterizeCount, RasterizedPixels, DispatchCount;
         public static long UploadTicks, UploadCount, UploadedTiles;
@@ -33,6 +34,7 @@ namespace HappyText
         {
             RebuildTicks = RebuildCount = 0;
             LayoutTicks = LayoutCount = 0;
+            SplitTicks = LookupTicks = EmitTicks = 0;
             OutlineTicks = OutlineCount = 0;
             RasterizeTicks = RasterizeCount = RasterizedPixels = DispatchCount = 0;
             UploadTicks = UploadCount = UploadedTiles = 0;
@@ -49,6 +51,9 @@ namespace HappyText
                 $"{Ms(RebuildTicks):F1} ms, {perFrame(RebuildTicks) * 1000:F0} us/frame); " +
                 $"layout+shape {Ms(LayoutTicks):F1} ms ({perFrame(LayoutTicks) * 1000:F0} us/frame, " +
                 $"{(LayoutCount > 0 ? Ms(LayoutTicks) * 1000 / LayoutCount : 0):F0} us/call); " +
+                $"split {perFrame(SplitTicks) * 1000:F0} us/frame, " +
+                $"lookup {perFrame(LookupTicks) * 1000:F0} us/frame, " +
+                $"emit {perFrame(EmitTicks) * 1000:F0} us/frame; " +
                 $"outline {Ms(OutlineTicks):F1} ms total ({perFrame(OutlineTicks) * 1000:F0} us/frame, " +
                 $"{OutlineCount:n0} glyphs); " +
                 $"rasterize {Ms(RasterizeTicks):F1} ms ({perFrame(RasterizeTicks) * 1000:F0} us/frame, " +
