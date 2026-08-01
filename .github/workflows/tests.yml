@@ -13,14 +13,24 @@ on:
 
 jobs:
   editmode:
-    name: EditMode tests (${{ matrix.unityVersion }})
-    runs-on: ubuntu-latest
+    name: EditMode tests (${{ matrix.unityVersion }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        unityVersion:
-          - 2021.3.45f1
-          - 6000.0.77f1
+        # Two editor versions on Linux for the version-churn axis, and one
+        # Windows editor because the natives are per-platform: a Linux runner
+        # exercises libHarfBuzzSharp.so and would never notice if the Windows
+        # DLL were missing, mis-tagged or built without harfbuzz-subset. The
+        # host's own binary is the only one any run actually loads, which is
+        # why NativesTests checks the rest of the matrix statically.
+        include:
+          - unityVersion: 2021.3.45f1
+            os: ubuntu-latest
+          - unityVersion: 6000.0.77f1
+            os: ubuntu-latest
+          - unityVersion: 6000.0.77f1
+            os: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +39,7 @@ jobs:
       # The package is tested from a throwaway project that references it,
       # exactly the way a consumer would.
       - name: Create host project
+        shell: bash # the Windows runner defaults to PowerShell, which has no heredoc
         run: |
           mkdir -p CI/Assets CI/Packages CI/ProjectSettings
           cat > CI/Packages/manifest.json <<'JSON'
@@ -47,8 +58,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: CI/Library
-          key: Library-${{ matrix.unityVersion }}-${{ hashFiles('**/*.cs') }}
-          restore-keys: Library-${{ matrix.unityVersion }}-
+          key: Library-${{ matrix.os }}-${{ matrix.unityVersion }}-${{ hashFiles('**/*.cs') }}
+          restore-keys: Library-${{ matrix.os }}-${{ matrix.unityVersion }}-
 
       - uses: game-ci/unity-test-runner@v4
         id: tests
@@ -62,10 +73,10 @@ jobs:
           unityVersion: ${{ matrix.unityVersion }}
           testMode: editmode
           artifactsPath: test-results
-          checkName: EditMode results (${{ matrix.unityVersion }})
+          checkName: EditMode results (${{ matrix.unityVersion }}, ${{ matrix.os }})
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-${{ matrix.unityVersion }}
+          name: test-results-${{ matrix.unityVersion }}-${{ matrix.os }}
           path: test-results

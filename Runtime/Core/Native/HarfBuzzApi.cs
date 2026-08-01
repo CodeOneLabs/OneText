@@ -10,8 +10,18 @@ namespace HappyText.Native
     internal static class HarfBuzzApi
     {
 #if UNITY_IOS && !UNITY_EDITOR
-        private const string Lib = "__Internal";
+        // `__Internal` would be the answer if iOS linked HarfBuzz statically
+        // into the player, and that is what this used to say — but the binary
+        // vendored for iOS is a dynamic *framework*, because the NuGet family
+        // the other platforms come from ships no static build. A dynamic
+        // library is resolved by name, and the name is the framework's binary.
+        // Getting this wrong still compiles; it fails at the first shaping
+        // call, on device only.
+        private const string Lib = "libHarfBuzzSharp";
 #else
+        // macOS/Windows/Linux/Android all resolve this through the loader's
+        // usual lib-prefix and extension probing: libHarfBuzzSharp.dylib,
+        // libHarfBuzzSharp.dll, libHarfBuzzSharp.so.
         private const string Lib = "HarfBuzzSharp";
 #endif
         internal const int HB_MEMORY_MODE_READONLY = 1;
@@ -38,6 +48,16 @@ namespace HappyText.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_face_make_immutable(IntPtr face);
+
+        // --- subsetting (harfbuzz-subset; a separate library in HarfBuzz's
+        //     build, and the reason every platform binary has to be checked
+        //     for it rather than assumed to have it) ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_subset_input_create_or_fail();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_subset_input_destroy(IntPtr input);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int hb_face_is_immutable(IntPtr face);

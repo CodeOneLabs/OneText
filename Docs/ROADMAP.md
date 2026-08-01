@@ -163,10 +163,11 @@ reintroducing each bug and watching them go red.
    gained max-size members on newer Unity 6 editors and the package stopped
    compiling. uGUI 2.6 adds `maxWidth` and `maxHeight`; the label implements
    them behind a `versionDefines` entry in `HappyText.UGUI.asmdef`, returning
-   -1 ("not set", the same convention flexible size uses). The expression is
-   the range `[2.6.0,)` and not a bare `2.6.0`, which matches that one version
-   and would go dark again on 2.6.1 — the same scheduled failure, one point
-   release later. Nothing breaks on the uGUI 2.0.0 this project resolves.
+   -1 ("not set", the same convention flexible size uses). The expression is a
+   bare `2.6.0`, which Unity reads as "2.6.0 or newer" — verified against the
+   editor rather than assumed, because the obvious defensive rewrite
+   (`[2.6.0,)`, a half-open range) is a syntax error Unity reports at compile
+   time. Nothing breaks on the uGUI 2.0.0 this project resolves.
 
 5. ~~**Thread safety of shared font state.**~~ **Done.** UniText shipped at
    least three fixes for parallel-shaping crashes and cross-contamination
@@ -204,28 +205,60 @@ reintroducing each bug and watching them go red.
    fill one cold cache, which is a probabilistic check rather than a proof: it
    is a smoke test for the lock, not the reason to trust it.
 
-## M7 — Platform natives (everything but WebGL)
+## M7 — Platform natives (everything but WebGL) — **done**
 
-Prebuilt HarfBuzz natives for Windows, Linux, Android and iOS, from the same
-MIT-licensed SkiaSharp NuGet family the macOS dylib came from. The P/Invoke
-layer already branches for `__Internal` on iOS.
+Prebuilt HarfBuzz natives for Windows (x64, x86, ARM64), Linux (x64), Android
+(arm64-v8a, armeabi-v7a, x86_64) and iOS (device and simulator), from the same
+MIT-licensed SkiaSharp NuGet family the macOS dylib came from — HarfBuzz
+14.2.1 everywhere, one build tree, so the platforms cannot drift apart in ways
+that only show up in one language. 23 MB committed.
 
-This was scheduled after rich text; it moves ahead of it because it is the
+This was scheduled after rich text; it moved ahead of it because it is the
 adoption gate: a macOS-only package has an audience of approximately one,
 and every milestone after this one benefits from people actually trying the
 package and filing issues. WebGL stays out — it is the only platform that
 needs real toolchain work (Emscripten, matched to the editor) and it gets its
 own milestone with the demo site it enables.
 
-Two platform notes from the field: Android builds must use 16 KB page-size
-compatible `.so` files (a Google requirement that has already bitten others),
-and CI should run the EditMode suite on a Windows editor as well as macOS.
+Three things the field warned about, and what each turned into:
 
-Every build has to include `harfbuzz-subset`, which is a separate library in
-HarfBuzz's build and is present in the macOS binary we ship today. Subsetting
-runs in the editor, so strictly it is only needed on the platforms the editor
-runs on — but a build that omits it silently turns the feature below into a
-platform-dependent one, which is worse than not having it.
+- **Android 16 KB page size.** Google requires it of 64-bit libraries and
+  rejects at submission, not at build. Both 64-bit ABIs are aligned `0x4000`;
+  Unity records what it found as `Is16KbAligned` in the plugin's `.meta`, and
+  a test asserts it rather than trusting the vendor.
+- **`harfbuzz-subset` in every build.** It is a separate library in HarfBuzz's
+  build, so a binary can be a fine shaper with no subsetting at all — which
+  would make the milestone below a feature that exists depending on which
+  platform loaded. All ten binaries export the same 31 `hb_subset_*` symbols,
+  checked at vendor time; `HarfBuzzSubset.IsAvailable` asks the same question
+  at runtime.
+- **CI on more than one host.** The matrix gains a Windows editor. A Linux
+  runner loads `libHarfBuzzSharp.so` and would never notice a missing Windows
+  DLL, so `NativesTests` checks the rest of the matrix statically instead:
+  every binary present, tagged for exactly its own platform and CPU, none
+  marked Any Platform. Every one of these files is called `libHarfBuzzSharp`,
+  and Unity refuses a build when two of the same name are enabled for one
+  platform — so a wrong platform mask is not a subtle failure, it is a broken
+  build for whoever installs the package.
+
+The one real surprise was iOS. The P/Invoke layer said `__Internal`, which is
+the name for a library linked into the executable — but the NuGet family ships
+iOS as a **dynamic framework** and no static build at all, so the name has to
+be the framework's. That mistake compiles fine and fails at the first shaping
+call, on device only. Two more iOS problems came in the box: Microsoft's
+*device* framework carries a *simulator* `Info.plist`
+(`CFBundleSupportedPlatforms: [iPhoneSimulator]`), which fails device install
+and App Store validation, and its binary carries a legacy x86_64 slice that
+the modern simulator framework beside it makes redundant. Both are corrected
+on the way in, and `Docs/NATIVES.md` records exactly what was changed and why —
+a vendored binary that differs from upstream has to say so.
+
+**Not verified, and worth saying plainly:** only macOS has actually run. The
+other nine binaries are checked for the things that can be checked without the
+platform — presence, architecture, exported symbols, alignment, import
+settings — and no further. iOS in particular ships an embedded dynamic
+framework whose Xcode integration nobody has built yet. Reports welcome; that
+is the point of shipping it.
 
 ## M8 — Rich text, sprites, emoji
 

@@ -7,10 +7,10 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M0–M6 done)**. Shaping, SDF rendering, the
-> Unicode algorithms, layout, the label/input-field components and a per-tile
-> atlas with prewarming are in. Next up: hardening, platform natives, then
-> rich text & emoji. Star/watch to follow along.
+> Status: **early development (M0–M7 done)**. Shaping, SDF rendering, the
+> Unicode algorithms, layout, the label/input-field components, a per-tile
+> atlas with prewarming, and natives for macOS, Windows, Linux, Android and
+> iOS are in. Next up: rich text, styles & emoji. Star/watch to follow along.
 
 ## Why
 
@@ -51,7 +51,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
-| M7 | Platform natives: Windows/Linux/Android/iOS (WebGL comes later, with the demo) |
+| M7 | Platform natives: Windows/Linux/Android/iOS — **done** (WebGL comes later, with the demo) |
 | M8 | Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
 | M9 | Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
 | M10 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese), Korean josa tag |
@@ -67,6 +67,11 @@ behind each of these.
 ## Requirements
 
 - Unity 2021.3 LTS or newer
+- Windows, macOS, Linux, Android or iOS. HarfBuzz binaries ship with the
+  package — see [Docs/NATIVES.md](Docs/NATIVES.md) for where they come from
+  and what was verified. WebGL is not supported yet (M13). Only macOS has been
+  run end to end so far; if another platform misbehaves, that is a bug worth
+  filing.
 
 ## License
 

@@ -1,13 +1,18 @@
 # Third-party notices
 
-HappyText will ship with the following native libraries. Notices below are
-placeholders until the binaries land (M1); the exact license texts will be
-vendored alongside the binaries.
-
 ## HarfBuzz
 
-OpenType text shaping engine. Licensed under the "Old MIT" license.
-https://github.com/harfbuzz/harfbuzz
+OpenType text shaping engine, including `harfbuzz-subset`. Licensed under the
+"Old MIT" license. https://github.com/harfbuzz/harfbuzz
+
+The binaries in `Runtime/Plugins/` are HarfBuzz 14.2.1 as built and packaged by
+the `HarfBuzzSharp.NativeAssets.*` NuGet packages (14.2.1.1), which are MIT
+licensed. The licence text is vendored at
+`Runtime/Plugins/macOS/HarfBuzzSharp-LICENSE.txt` and covers every platform's
+binary — they come from one build tree. `Docs/NATIVES.md` records the exact
+package and path each file came from, what was verified before committing it,
+and the two modifications made to the iOS device framework (thinned to arm64,
+and its `Info.plist` corrected from a simulator one).
 
 ## FreeType
 
