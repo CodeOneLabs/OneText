@@ -66,6 +66,52 @@ a character it cannot find, so a generated mesh looks complete either way. The
 of the mixed corpus and applies to both systems equally; the static column is
 scaled against that same ceiling.
 
+## UniText
+
+[UniText](https://github.com/LightSideKittens/UniText) 1.0 (MIT) is the other
+HarfBuzz-based text engine for Unity, and the one whose performance claims
+prompted this harness. It was measured the same way, through the same
+`ITextSubject` interface, at the same 32 pt sampling and 4 px spread. The
+adapter is kept at `Docs/benchmarks/UniTextSubject.cs.txt`; the full three-way
+report is `Docs/benchmarks/three-way-report.md`.
+
+Its implementation was deliberately not read — only the package's public
+signatures and its Getting Started guide. Two things a black-box adapter has to
+know: a font asset created through `CreateFontAsset` needs `LoadFontFace` and a
+first glyph before it has an atlas, and the first assignment to `Appearance` on
+a component built entirely from script throws (the second one takes; the guide
+notes that Project Settings defaults apply only when the component is added
+through the Inspector).
+
+| Scenario | System | Median ms | p99 ms | Max ms | Draw groups | Alloc/frame | Texture |
+|---|---|---|---|---|---|---|---|
+| C2 | HappyText 4 MB | **0.224** | **0.500** | 3.04 | 1 | 10.6 KB | 4 MB fixed |
+| C2 | UniText 1024² | 0.256 | 0.684 | 1.15 | 1 | **1.3 KB** | 9 MB → grows |
+| C2 | TMP dynamic 1024² | 0.587 | 10.101 | 11.09 | 6 | 40.0 KB | 11 MB → grows |
+| C1 | HappyText 4 MB | **0.435** | 1.432 | 6.71 | 1 | 20.2 KB | 4 MB fixed |
+| C1 | UniText 1024² | 0.506 | **1.237** | **3.05** | 1 | **1.7 KB** | 4 MB → grows |
+| C1 | TMP dynamic 1024² | 0.455 | 14.892 | 347.31 | 5 | 18.0 KB | 4 MB → grows |
+| C3 | HappyText 4 MB | **0.712** | **0.964** | 3.90 | 1 | 38.1 KB | 4 MB fixed |
+| C3 | UniText 1024² | 0.997 | 1.080 | **1.11** | 1 | **1.6 KB** | 2 MB → grows |
+| C3 | TMP dynamic 1024² | 0.627 | 0.729 | 0.79 | 3 | 1.6 KB | 3 MB → grows |
+
+All three draw the same characters — 78 % in C2 is the system CJK font's own
+coverage of the mixed corpus, identical for every system.
+
+This is a close race, and the "3–21×" figure is not mysterious once the
+comparison is stated: **we reproduce that whole range ourselves against TMP
+dynamic**, from 2.6× at the C2 median to 21× at C2 p99, purely by choosing
+which TMP configuration to stand next to. It is a fact about TMP's dynamic
+atlas, not a fact about any particular engine.
+
+Against UniText specifically: HappyText is ahead at the median in all three
+scenarios (1.1×, 1.2×, 1.4×) and at p99 in two of three; UniText is ahead on
+worst-frame in all three, and decisively ahead on allocation — 1–2 KB a frame
+against our 10–38 KB, which is our clearest loss in this table and the next
+thing worth fixing. Both hold one material+texture pair. UniText's atlas grows
+with the charset (9 MB in C2 and climbing); HappyText's stays at the budget it
+was given.
+
 ## What the numbers say
 
 **Where HappyText wins.** A charset nobody can enumerate ahead of time. In C2,
