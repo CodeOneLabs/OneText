@@ -273,7 +273,7 @@ What lands here:
   events (the sound-effect/portrait hooks dialogue systems need), pause and
   speed tags, and reveal that composes correctly with ruby (annotations
   appear with their base, and are excluded from indices — same rule as
-  M14).
+  M15).
 - **Custom effects as a first-class API**: an effect is a small struct
   evaluated per cluster per frame (time, index, reveal progress in, transform
   and color out), registerable from user code and shareable as assets — the
@@ -350,8 +350,70 @@ are strongest on.
    standard heuristics, behind the same LineBreaker interface. This closes
    the gap between "ships Thai shaping" and "ships Thai", which almost
    everyone else leaves quietly open.
+6. **Korean particle selection (조사).** The postposition depends on
+   whether the preceding syllable ends in a consonant, so an interpolated
+   "{item}을" is wrong half the time, and Korean teams write custom
+   formatters for it in every project. Ships as a formatting utility *and*
+   a markup tag: `사과<josa=을>` resolves to 를 at parse time by reading
+   the grapheme before it — which means it works on runtime-interpolated
+   strings with no C# call, inside the same pipeline as every other tag —
+   and it knows the ㄹ exception for (으)로. A day of work that tells
+   Korean developers the engine ships in their language, not just their
+   script.
 
-## M11 — Text editing that survives an IME
+## M11 — The Hub
+
+One editor window — Fonts, Styles, Charsets, Atlas, Doctor — because TMP's
+lesson is that features scattered across Project Settings, asset inspectors
+and context menus effectively do not exist. Every tab pairs a view with the
+one action that view makes obvious.
+
+- **Charsets from anywhere.** The recorder already captures play sessions
+  and scans prefabs and scenes; it gains a folder scan — localization
+  tables (CSV, JSON, Unity Localization string tables), dialogue scripts,
+  any text under a path — with an import hook so the charset follows the
+  tables as they change. A game's real characters live in its string
+  tables, not its scenes, and this one output feeds prewarm and subsetting
+  alike.
+- **The atlas as a pie, with a button.** Live occupancy in play mode,
+  split three ways: prewarmed, baked at runtime, free — plus the eviction
+  heatmap that answers "what budget does my game need" from ten minutes of
+  playing it. Next to the pie, the button it begs for: **promote** —
+  append everything the session baked at runtime to a charset asset, so
+  the next run prewarms what this one paid to discover. The recorder
+  existed; the loop now closes in one click.
+- **The string gallery.** Every string, laid out headlessly with its real
+  style, font and locale, in one browsable grid — overflow and truncation
+  flagged per locale. The layout engine runs without a scene, so this is
+  a table you scroll, not a build you play through; localization QA's most
+  expensive pass (screenshot every screen in every language) becomes a
+  filter for red rows. Flipped around, the same view previews one string
+  across every style and font — the way Korean font sites sell fonts with
+  your own sentence — which is how styles get chosen in the first place.
+- **Doctor.** Static renderability analysis over string tables × the font
+  stack: strings no font can draw (tofu, predicted before runtime),
+  Japanese strings that will resolve to Chinese glyph shapes through the
+  fallback chain, locales missing line-breaking data. Headless, with an
+  exit code — an unrenderable string fails the merge, not the release.
+  Nothing in or around Unity does this.
+- **Glyph forensics.** Click a rendered glyph: which font in the stack
+  provided it, which cluster it belongs to, which shaping features
+  applied, and why the line broke where it did — the rule, by name. Half
+  of all text-rendering forum questions are "why does this glyph look
+  wrong", and the current answer is to ask the forum.
+- **In the build, too.** The classic text failure appears only in builds
+  — wrong font resolution, missing natives, an atlas budget the device
+  cannot afford — and the state of the art for debugging it is a
+  screenshot of nothing. A development-build overlay ships the same
+  diagnostics to the device: per-label font resolution, missing glyphs,
+  live atlas pressure.
+
+The Hub grows a tab per milestone rather than landing at once — the atlas
+tab has no dependency beyond M6, while Doctor leans on M10's locale
+awareness — but it is one window from the first tab, so discoverability
+never regresses.
+
+## M12 — Text editing that survives an IME
 
 The input field exists (M5); this milestone makes it correct where every
 Unity input field is famously wrong: composition. The Korean bug reports
@@ -369,7 +431,7 @@ caret logic at all. Bidi carets (we already hit-test in visual order) plus a
 working IME make the input field the flagship of the free tier — which is to
 say, of the whole project.
 
-## M12 — WebGL, and the demo that markets the project
+## M13 — WebGL, and the demo that markets the project
 
 HarfBuzz compiled to wasm with Emscripten, matched to the editor's toolchain
 per Unity version, trimmed with the tiny-build options since we only use
@@ -380,19 +442,19 @@ demo — Arabic and Hindi shaping correctly, a Korean input field composing
 correctly, emoji sequences rendering as single glyphs, next to a TMP
 comparison — is worth more than any README. WebGL text input needs the
 hidden-HTML-input technique (Unity's WebGL IME support is absent; the
-community plugin approach is well understood), which completes the M11 story
+community plugin approach is well understood), which completes the M12 story
 in the one place it is hardest. And the demo is where the animation module
 earns its keep: a shaking, typing Arabic dialogue line next to TMP's version
 is the whole pitch in one screenshot.
 
-## M13 — MSDF
+## M14 — MSDF
 
 Multi-channel distance fields preserve sharp corners, which is the one place
 our rendering is honestly behind. It changes the atlas format (RGB instead of
 R8) and the shader's coverage math, so it lands after the color-emoji work
 has already taught the atlas and shader to host a second format.
 
-## M14 — Ruby, then vertical text
+## M15 — Ruby, then vertical text
 
 **Ruby (furigana)** as a layout-engine feature, not a tag hack: an
 annotation run attached to a base run, sized and centered by the engine,
@@ -440,7 +502,7 @@ that; practice does. Standing commitments:
   on 2021.3 and Unity 6, and `Tests/Editor/PerformanceTests.cs` logs real
   numbers as `[perf]` lines on every run.
 - **A TMP migration guide and OpenUPM listing** land with M7 (the first
-  release outsiders can run), and the WebGL demo with M12.
+  release outsiders can run), and the WebGL demo with M13.
 - **The clean-room policy** (`CONTRIBUTING.md`) stays absolute: competitors
   are measured as built packages and read as public documentation, never as
   source.
