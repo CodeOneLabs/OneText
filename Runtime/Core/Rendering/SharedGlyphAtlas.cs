@@ -48,11 +48,17 @@ namespace HappyText
         /// away every cached tile. Only worth calling when the budget itself
         /// changes — the editor does it when the setting is edited.
         /// </summary>
-        public static void Reconfigure()
+        public static void Reconfigure() => Reconfigure(force: false);
+
+        /// <summary>
+        /// Same, but <paramref name="force"/> rebuilds even when the budget is
+        /// unchanged — benchmarks need every run to start from an empty atlas.
+        /// </summary>
+        public static void Reconfigure(bool force)
         {
             var settings = HappyTextSettings.Instance;
             var wanted = settings != null ? settings.AtlasSettings : GlyphAtlasSettings.Default;
-            if (s_atlas != null && s_atlas.Settings.Equals(wanted)) return;
+            if (!force && s_atlas != null && s_atlas.Settings.Equals(wanted)) return;
 
             s_atlas?.Dispose();
             s_atlas = null;

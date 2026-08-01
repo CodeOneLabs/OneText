@@ -161,7 +161,14 @@ namespace HappyText.UGUI
         public HappyFontAsset Font
         {
             get => _font;
-            set { _font = value; ReleaseFonts(); SetVerticesDirty(); SetLayoutDirty(); }
+            set
+            {
+                _font = value;
+                ReleaseFonts();
+                if (isActiveAndEnabled) EnsureMaterial();
+                SetVerticesDirty();
+                SetLayoutDirty();
+            }
         }
 
         /// <summary>Variation axes the main font exposes (empty for static fonts).</summary>
@@ -176,6 +183,7 @@ namespace HappyText.UGUI
             // Tiles move when the atlas compacts or evicts; a baked mesh holds
             // their UVs and has to be told.
             AtlasInvalidation.Register(this);
+            EnsureMaterial();
         }
 
         protected override void OnDisable()
@@ -251,6 +259,21 @@ namespace HappyText.UGUI
                 _atlasHeld = true;
             }
 
+            return EnsureMaterial();
+        }
+
+        /// <summary>
+        /// Points this label at the shared material and asks its canvas for the
+        /// vertex channels the SDF shader reads.
+        ///
+        /// Assigning a material marks the graphic dirty, and uGUI logs an error
+        /// for anything that asks to be rebuilt while it is already rebuilding
+        /// — so this runs when the label enables or changes canvas, and the
+        /// call from inside mesh generation only covers the case where the
+        /// material is still missing (it cannot dirty what has not drawn yet).
+        /// </summary>
+        private bool EnsureMaterial()
+        {
             // One shared material for every label: uGUI batches by material, so
             // a per-label instance would mean a draw call per label.
             var shared = SharedGlyphAtlas.Material;
@@ -268,6 +291,18 @@ namespace HappyText.UGUI
                     AdditionalCanvasShaderChannels.TexCoord3;
             }
             return true;
+        }
+
+        protected override void OnCanvasHierarchyChanged()
+        {
+            base.OnCanvasHierarchyChanged();
+            if (isActiveAndEnabled) EnsureMaterial();
+        }
+
+        protected override void OnTransformParentChanged()
+        {
+            base.OnTransformParentChanged();
+            if (isActiveAndEnabled) EnsureMaterial();
         }
 
         /// <summary>

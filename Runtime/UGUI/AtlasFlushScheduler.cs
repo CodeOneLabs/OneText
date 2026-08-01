@@ -24,7 +24,16 @@ namespace HappyText.UGUI
         /// </summary>
         public static bool DeferOutsidePlayMode { get; set; }
 
+        private static bool s_hooked;
+
         private AtlasFlushScheduler() { }
+
+        /// <summary>
+        /// Hooks the canvas pass before the first scene loads, so the very
+        /// first frame that shows text uploads its glyphs in that same frame.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void HookOnPlay() => EnsureHooked();
 
         /// <summary>Asks for the shared atlas to be uploaded before the next draw.</summary>
         public static void Request()
@@ -39,6 +48,29 @@ namespace HappyText.UGUI
                 return;
             }
 
+            EnsureHooked();
+        }
+
+        /// <summary>
+        /// Subscribes to the start of the canvas pass, once.
+        ///
+        /// Registering from here is the whole point: tiles are baked inside
+        /// <c>OnPopulateMesh</c>, which runs inside uGUI's graphic rebuild loop,
+        /// and uGUI refuses — with an error, every rebuild — to accept a new
+        /// canvas element while that loop is running. <c>willRenderCanvases</c>
+        /// fires just before the loop, so the element is already queued when
+        /// the bakes happen and its <see cref="CanvasUpdate.LatePreRender"/>
+        /// pass uploads them in the same frame.
+        /// </summary>
+        private static void EnsureHooked()
+        {
+            if (s_hooked) return;
+            s_hooked = true;
+            Canvas.willRenderCanvases += OnWillRenderCanvases;
+        }
+
+        private static void OnWillRenderCanvases()
+        {
             if (s_queued) return;
             s_queued = true;
             CanvasUpdateRegistry.RegisterCanvasElementForGraphicRebuild(s_instance);
