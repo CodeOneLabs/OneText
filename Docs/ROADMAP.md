@@ -1,15 +1,17 @@
 # Roadmap
 
-Where the project stands and what comes next, with the measurements behind
-each decision. Milestones M0–M5 are done; the numbered sections below are the
-plan from here.
+Where the project stands and what comes next, with the measurements and the
+field research behind each decision. Milestones M0–M6 are done; the numbered
+sections below are the plan from here.
 
-## Where we are (2026-08-01)
+## Where we are (2026-08-02)
 
 Done: package scaffolding (M0), HarfBuzz shaping (M1), Burst SDF atlas (M2),
 the Unicode algorithms (M3 — UAX #9/#14/#29, all validated against the full
 UCD conformance suites), layout (M4 — wrapping, alignment, fallback, variable
-fonts), and the uGUI components (M5 — label, input field, links, inspectors).
+fonts), the uGUI components (M5 — label, input field, links, inspectors), and
+the atlas at scale (M6 — per-tile eviction, defragmentation, prewarm,
+configurable budget, partial upload).
 
 Measured on an M-series Mac, 50 labels, Noto Sans 24px:
 
@@ -25,76 +27,84 @@ Layout runs at ~1500 chars/ms, shaping at ~13.5k (Latin) and ~11.6k (Arabic)
 chars/ms. We are ahead everywhere except the first appearance of a glyph,
 where TMP pays the cost offline and we pay it live.
 
-Known gaps: single-channel SDF rounds sharp junction corners (MSDF is the
-cure), natives ship for macOS only, and there is no rich text.
+Known gaps, honestly: natives ship for macOS only, so nobody else can even
+try the package; no rich text, sprites or emoji; single-channel SDF rounds
+sharp junction corners (MSDF is the cure); Thai and its neighbours shape
+correctly but wrap in the wrong places (dictionary line breaking is missing);
+and the input field has never been tested against a real IME.
 
-## M6 — Atlas at scale — done
+## What the field research says (2026-08-02)
 
-The dynamic atlas is the right architecture (no pre-baking, no missing glyphs,
-fallback that actually works, fixed memory), but its bookkeeping decided
-whether CJK was usable, and it was crude: when a tile did not fit, the atlas
-recycled **an entire layer**, re-rasterizing everything that layer held.
+Before ordering the milestones we surveyed what developers actually complain
+about — Unity Discussions and the issue tracker, and the Korean, Japanese and
+Chinese dev communities. Ranked by how loud and how universal the pain is:
 
-What replaced it, and what each part measures:
+1. **Shaping in uGUI is unserved.** TextMesh Pro is effectively frozen — its
+   maintainer left the text team in 2022 and the package was folded into
+   `com.unity.ugui` for bugfix-level maintenance
+   ([thread](https://discussions.unity.com/t/2023-2-latest-development-on-textmesh-pro/917387)).
+   Unity's real fix, the Advanced Text Generator, is **UI-Toolkit-only**, and
+   the top replies to its
+   [announcement](https://discussions.unity.com/t/announcing-full-rtl-language-support/1544214)
+   are uGUI and world-space users pointing out they get nothing. The
+   community workaround for Arabic (RTLTMPro) is a presentation-forms
+   substitution that breaks on rich text and input fields, and its
+   maintenance has stalled. Devanagari, Thai and Khmer have no workaround at
+   all — people fork the TMP package source or bake text to images.
 
-1. **Per-tile eviction.** The least recently used *tile* is freed, its span
-   returns to its shelf and merges with neighbouring free spans. Eviction picks
-   its target by shape, not only by age: a freed 40px tile does nothing for a
-   90px one, so the atlas prefers the oldest tile on a shelf of the right
-   height, and otherwise works through the coldest shelf until it empties and
-   can re-type itself. Tiles touched since the last upload are spared, so a
-   label's rebuild cannot evict the tiles it just placed. Overflowing a single
-   512² layer with Latin at 96ppem now ends at 46 tiles and 72% occupancy after
-   6 evictions; layer recycling would have left it empty.
+2. **The font-asset/atlas workflow.** Static atlases mean predicting every
+   glyph (Korean is 11,172 syllables; the common 2,350-syllable subset breaks
+   on any chat or name-entry text), dynamic atlases mean first-use hitches,
+   glyphs lost when the atlas fills, and a serialized asset that mutates
+   every play session. Fallback fonts render with the wrong material preset;
+   runtime font swaps lose the preset entirely. This is the pain our dynamic
+   per-tile atlas already answers — it is the story to lead with.
 
-2. **Defragmentation.** When the space exists but is too scattered to fit a
-   tile, the atlas repacks every live tile, tallest first. Same workload, same
-   sequence, defrag off vs on: **106 tiles at 14.9% occupancy vs 193 tiles at
-   35.2%**, and **9 further tiles before the next eviction vs 78**. Repacking
-   moves tiles, so `GlyphAtlas.Version` changes and meshes rebuild — text
-   rendered after 2051 evictions and 6 compactions is **pixel-identical** to
-   text rendered before them (0 of 480,000 pixels differ).
+3. **IME input.** The Korean composition bugs in `TMP_InputField` are
+   community-famous — last character lost or duplicated on focus change,
+   backspace corrupting composition, WebGL decomposing "한글" into
+   "ㅎㅏㄴㄱㅡㄹ"
+   ([tracker](https://issuetracker.unity3d.com/issues/inputfield-fails-to-get-the-last-character-of-a-hangul-ime-korean-character-text-when-focus-is-shifted-with-the-tab-key),
+   [thread](https://discussions.unity.com/t/inputfield-bugs-korean-language/754691)).
+   Chinese input can crash `TMP_InputField` outright. Nobody offers a
+   correct, free input field — editing is where the commercial alternative
+   draws its paid line.
 
-3. **Shelf heights on a ladder.** A shelf's height used to be set by whatever
-   landed on it first, which both wasted the difference on every later tile and
-   left shelves nothing else could reuse. Heights now snap to a ~25% ladder, and
-   an emptied shelf re-types itself to whatever needs it next.
+4. **Asian typography beyond shaping.** Kinsoku (禁則処理/금칙/避头尾) in TMP
+   is two editable text files, and buggy at the edges — a Japanese
+   exclamation mark can break wrapping entirely
+   ([tracker](https://issuetracker.unity3d.com/issues/textmesh-pro-wrapping-does-not-work-correctly-when-japanese-exclamation-marks-are-used)).
+   Punctuation compression (約物詰め/标点挤压) exists nowhere. Han
+   unification means the fallback chain, not the locale, decides whether a
+   Chinese player sees Japanese glyph shapes
+   ([thread](https://discussions.unity.com/t/textmeshpro-and-best-way-to-handle-cjk-unified-ideograph-in-fallbacks/824503)).
+   Ruby (furigana) and vertical text survive on community tag hacks with
+   documented breakage.
 
-4. **Configurable budget.** `Project Settings > HappyText` sets atlas size and
-   layer count (256²–4096², 1–16 layers) and shows what the budget buys and
-   what the live atlas is doing with it. The number that motivated the
-   milestone, measured with a system Korean font at 48px: **4 MB holds 1583 of
-   the 2350 KS X 1001 Hangul syllables; 16 MB holds all 2350 at 31%
-   occupancy.**
+5. **Emoji.** TMP renders multi-codepoint sequences — ZWJ families, flags,
+   skin tones — as separate glyphs
+   ([thread](https://discussions.unity.com/t/textmesh-pro-cannot-display-multi-codepoint-emoji/1543082));
+   the standard workaround is a hand-maintained sprite sheet.
 
-5. **Prewarm.** `HappyTextCharset` lists characters, ranges and sizes;
-   `AtlasPrewarm` shapes each character the way a label does — same clustering,
-   same cache key — so prewarmed tiles are the ones labels look up. It stops
-   when the atlas reaches its fill limit *or* starts evicting (which means the
-   pass has begun overwriting its own work) and reports what did not fit.
-   Charsets are filled by recording a play session (the game reports its own
-   usage, localization and UGC included), scanning the project's labels, adding
-   Unicode ranges, or pasting a frequency list. Cursive scripts whose tiles
-   depend on neighbouring glyphs are left to the live path; isolated glyphs —
-   Latin, CJK, Hangul, Kana, where the pressure is — all warm correctly.
+White space nobody serves at all: a UI Toolkit backend, shaped text for ECS,
+vertical writing, accessibility. Our core is UI-framework-free by design, so
+these stay open to us.
 
-6. **Partial upload.** `Texture2DArray.Apply` uploads all 4 MB whatever changed.
-   Dirty tiles are now packed into one staging texture, uploaded once, and
-   blitted into the array with `Graphics.CopyTexture`, guarded by
-   `SystemInfo.copyTextureSupport` (WebGL 1 falls back to the full `Apply`).
-   **10 new tiles: 175 µs, against 637 µs for the full upload.** Two findings
-   worth keeping: one `Apply` per tile is *slower* than uploading the whole
-   array, because an `Apply` costs mostly fixed overhead rather than bytes; and
-   the per-byte copy loops that fed it cost more than the upload itself, so
-   every tile copy is a row-wise `NativeArray.Copy`.
+The [UniText changelog](https://unity.lightside.media/en/unitext/changelog/)
+(public docs only, per the clean-room policy in `CONTRIBUTING.md`) doubles as
+a map of where the dragons live: the bug categories it fixes repeatedly —
+atlas lifecycle, CFF and overlapping-contour outlines, emoji sequences,
+domain-reload ghosts, parallel-shaping crashes, Unity version churn — are the
+failure classes our hardening list and tests are built from.
 
 ## Hardening — before M7
 
-Four failure classes we have no test for, each taken from a bug UniText
-shipped a fix for — several of them more than once, which is the useful
-signal. They are all in code we already have, they are all the kind that
-surface as "text is blank" or "a character silently disappeared" long after
-the change that caused them, and none of them is a day's work.
+Five failure classes, each taken from a bug the field has already shipped
+fixes for — several of them more than once, which is the useful signal. One
+(the CFF outline path) is already closed; the rest have no test yet. They
+are all in code we already have, they are all the kind that surface as "text
+is blank" or "a character silently disappeared" long after the change that
+caused them, and none of them is a day's work.
 
 1. **Statics across a play session with Domain Reload off.** UniText fixed
    this three times (2.8.3, 2.12.1, 2.12.10: blank text, ghost quads). We hold
@@ -133,21 +143,75 @@ the change that caused them, and none of them is a day's work.
    2.0.0 this project resolves, so this is a scheduled failure rather than a
    present one — a version-defined implementation now costs minutes.
 
-## M7 — Rich text, sprites, emoji
+5. **Thread safety of shared font state.** UniText shipped at least three
+   fixes for parallel-shaping crashes and cross-contamination (2.3.1, 2.3.2,
+   2.5.0 — native heap corruption, variable-font axes leaking between
+   simultaneous shapes). We do not shape in parallel *yet*, but the shared
+   state is already shaped like the trap: `FontData.CreateVariant` borrows
+   the parent face, and variant instances cache per axis combination. Before
+   any milestone parallelizes shaping or rasterization, we need a stress
+   test that shapes concurrently on shared `FontData` from multiple threads
+   and asserts no crash and no cross-contaminated advances — written now,
+   while it can fail loudly instead of subtly.
 
-Markup (`<b> <i> <color> <size> <font> <align> <mark> <nobr>`) rides on the
-run splitting the layout engine already does: a style range becomes another
-reason to start a new run. `<b>` maps to a variable font's `wght` axis when
-there is one, and to the fallback stack's bold face otherwise.
+## M7 — Platform natives (everything but WebGL)
 
-Inline sprites and color emoji get a **second RGBA `Texture2DArray` sampled by
-the same shader and material**, not a submesh. A `Texture2DArray` has one
-format for all slices, so color cannot live in the R8 SDF array, and the SDF
-coverage math (smoothstep around the 0.5 isoline) would binarize a color
-image. The path flag fits in the unused `w` of the existing `vmax` vertex
-channel, so no new vertex data and no extra draw call. A submesh becomes
-necessary only if sprites ever need a different blend or stencil state, which
-is per-material and cannot be switched per fragment.
+Prebuilt HarfBuzz natives for Windows, Linux, Android and iOS, from the same
+MIT-licensed SkiaSharp NuGet family the macOS dylib came from. The P/Invoke
+layer already branches for `__Internal` on iOS.
+
+This was scheduled after rich text; it moves ahead of it because it is the
+adoption gate: a macOS-only package has an audience of approximately one,
+and every milestone after this one benefits from people actually trying the
+package and filing issues. WebGL stays out — it is the only platform that
+needs real toolchain work (Emscripten, matched to the editor) and it gets its
+own milestone with the demo site it enables.
+
+Two platform notes from the field: Android builds must use 16 KB page-size
+compatible `.so` files (a Google requirement that has already bitten others),
+and CI should run the EditMode suite on a Windows editor as well as macOS.
+
+Every build has to include `harfbuzz-subset`, which is a separate library in
+HarfBuzz's build and is present in the macOS binary we ship today. Subsetting
+runs in the editor, so strictly it is only needed on the platforms the editor
+runs on — but a build that omits it silently turns the feature below into a
+platform-dependent one, which is worse than not having it.
+
+## M8 — Rich text, sprites, emoji
+
+Markup (`<b> <i> <color> <size> <font> <align> <mark> <nobr> <sprite>`) rides
+on the run splitting the layout engine already does: a style range becomes
+another reason to start a new run. `<b>` maps to a variable font's `wght`
+axis when there is one, and to the fallback stack's bold face otherwise.
+Malformed tags stay literal, as `<link>` does today.
+
+Emoji is a first-class goal of this milestone, not a garnish, because it is
+pure differentiation: TMP cannot render a ZWJ sequence, and the workaround is
+a hand-built sprite sheet. The segmentation and shaping halves are already in
+place — emoji ZWJ sequences are single grapheme clusters under UAX #29, and
+HarfBuzz merges them into single glyphs when the emoji font provides the
+ligatures. The work is the color pipeline:
+
+- **Color glyph formats.** CBDT/CBLC and COLRv0 first (that covers Noto
+  Color Emoji, which we can vendor for tests under OFL), sbix after. Apple's
+  newer sbix payloads are JPEG-compressed in ways FreeType cannot decode —
+  so the system-emoji story on iOS is explicitly deferred, documented, and
+  answered by shipping a bundled emoji font in the fallback stack instead.
+- **Rendering path.** A second RGBA `Texture2DArray` sampled by the same
+  shader and material — not a submesh. A `Texture2DArray` has one format for
+  all slices, so color cannot live in the R8 SDF array, and the SDF coverage
+  math would binarize a color image. The path flag fits in the unused `w` of
+  the existing `vmax` vertex channel: no new vertex data, no extra draw
+  call. A submesh becomes necessary only if sprites ever need a different
+  blend or stencil state, which is per-material and cannot be switched per
+  fragment.
+- **Variation selectors.** VS15/VS16 (text vs emoji presentation) decide
+  which font in the stack gets the cluster; flags and skin tones are just
+  ligatures once the right font is chosen.
+
+Inline sprites (`<sprite>` from a sprite-sheet asset) share the RGBA array
+and the same quad path — for the game icons in dialogue that are the other
+half of what people use TMP sprite assets for.
 
 ## Font subsetting
 
@@ -185,46 +249,137 @@ gave up. It is the right answer for a fixed-charset game and the wrong one for
 a chat window — which is the same line the benchmarks already draw between us
 and a prebaked atlas.
 
-## M8 — Platforms
+## M9 — Asian typography
 
-Prebuilt HarfBuzz natives for Windows, Linux, Android and iOS (the P/Invoke
-layer already branches for `__Internal` on iOS). WebGL is the real work:
-HarfBuzz compiled to wasm with Emscripten, matched to the editor's toolchain,
-trimmed with the tiny-build options since we only use hb-shape and hb-draw.
+The milestone that answers the loudest complaints from the Korean, Japanese
+and Chinese communities — and the one where we pass both TMP and the
+commercial alternatives, none of which do these correctly. Everything here is
+spec-driven (JLREQ, KLREQ, CLREQ, UAX #14 tailorings), which is the ground we
+are strongest on.
 
-Every build has to include `harfbuzz-subset`, which is a separate library in
-HarfBuzz's build and is present in the macOS binary we ship today. Subsetting
-runs in the editor, so strictly it is only needed on the platforms the editor
-runs on — but a build that omits it silently turns the feature above into a
-platform-dependent one, which is worse than not having it.
+1. **Locale-aware rendering.** A BCP 47 language tag per label, defaulting
+   from a project-wide setting: passed to HarfBuzz so `locl` features select
+   the right regional forms, and used as a key into the font fallback stack
+   so Han unification stops being a lottery — a Japanese label resolves 直
+   from the Japanese font even when the Chinese font sits higher in the
+   chain.
+2. **Line-breaking tailorings.** Kinsoku severity as data (per-locale
+   classes for characters forbidden at line start/end), Korean word wrap as
+   the UAX #14 Korean tailoring (spaces break, syllables do not — set per
+   locale, not by a global toggle), and the degenerate cases from the bug
+   trackers (！！！！ in chat) as regression tests.
+3. **Punctuation compression** (約物詰め/标点挤压). Full-width punctuation
+   gives up half its width at line edges and when adjacent to other
+   punctuation, instead of forcing an early wrap. Nothing in the Unity
+   ecosystem has this; it is what makes CJK text look typeset instead of
+   merely rendered.
+4. **CJK–Latin spacing.** The automatic quarter-em gap between Han/Kana and
+   Latin runs that every East Asian layout spec calls for.
+5. **Dictionary line breaking for Thai, Lao, Khmer, Burmese.** These scripts
+   shape correctly today but have no spaces between words, and UAX #14
+   explicitly defers their class (SA) to dictionary analysis — which we do
+   not have, so Thai currently wraps in the wrong places. A trie over the
+   ICU dictionary data (permissively licensed) with longest-match plus the
+   standard heuristics, behind the same LineBreaker interface. This closes
+   the gap between "ships Thai shaping" and "ships Thai", which almost
+   everyone else leaves quietly open.
 
-## M9 — MSDF
+## M10 — Text editing that survives an IME
+
+The input field exists (M5); this milestone makes it correct where every
+Unity input field is famously wrong: composition. The Korean bug reports
+against `TMP_InputField` become our test list — the last character must not
+be lost or duplicated when focus shifts mid-composition, backspace during
+composition must edit the composition rather than the committed text,
+composition must render inline at the caret, and Chinese input must not
+crash. Then the same discipline for Japanese conversion windows, mobile
+soft-keyboard paths on Android and iOS, and read-only fields that actually
+refuse composition.
+
+Free and correct text editing is unserved: the commercial alternative sells
+editing as a separate paid module, and the community RTL plugins never solved
+caret logic at all. Bidi carets (we already hit-test in visual order) plus a
+working IME make the input field the flagship of the free tier — which is to
+say, of the whole project.
+
+## M11 — WebGL, and the demo that markets the project
+
+HarfBuzz compiled to wasm with Emscripten, matched to the editor's toolchain
+per Unity version, trimmed with the tiny-build options since we only use
+hb-shape and hb-draw.
+
+WebGL earns its own milestone because of what it unlocks: a playable browser
+demo — Arabic and Hindi shaping correctly, a Korean input field composing
+correctly, emoji sequences rendering as single glyphs, next to a TMP
+comparison — is worth more than any README. WebGL text input needs the
+hidden-HTML-input technique (Unity's WebGL IME support is absent; the
+community plugin approach is well understood), which completes the M10 story
+in the one place it is hardest.
+
+## M12 — MSDF
 
 Multi-channel distance fields preserve sharp corners, which is the one place
 our rendering is honestly behind. It changes the atlas format (RGB instead of
-R8) and the shader's coverage math, so it lands after the atlas work above.
+R8) and the shader's coverage math, so it lands after the color-emoji work
+has already taught the atlas and shader to host a second format.
+
+## M13 — Ruby, then vertical text
+
+**Ruby (furigana)** as a layout-engine feature, not a tag hack: an
+annotation run attached to a base run, sized and centered by the engine,
+kept unsplittable across line breaks, and excluded from reveal/caret
+indices. The Japanese community currently fakes this with
+`<voffset>`/`<size>` expansion and documents its breakage — wrap, auto-size,
+typewriter indices — and all three failure modes are layout problems, which
+is why ruby belongs in the layout engine.
+
+**Vertical writing (縦書き)** afterwards, because ruby placement depends on
+it (ruby sits to the right of a vertical column): `vert`/`vmtx` metrics,
+upright CJK with rotated Latin runs, and the vertical forms of small kana
+and punctuation. No Unity text solution — first-party or paid — has it; it
+is a small market (Japanese visual novels and traditionally-styled games)
+that is completely, permanently underserved.
+
+## Beyond — the open squares
+
+Kept visible because the core was built UI-framework-free for exactly these:
+
+- **UI Toolkit frontend** — a thin layer over the same core; unclaimed by
+  anyone.
+- **World-space text** — lit, sorted, non-Canvas; the layout engine does not
+  care.
+- **ECS/DOTS** — shaped text for entities exists nowhere; the community
+  package that tries is built on TextCore and cannot shape.
+- **Accessibility** — exposing text to screen readers; no text asset even
+  advertises it.
+
+## Trust — the non-feature roadmap
+
+The recurring fear in every community thread about third-party text is
+single-maintainer risk: can I bet my project on this? Features do not answer
+that; practice does. Standing commitments:
+
+- **Benchmarks name their versions.** Any published figure states the exact
+  version of TMP or UniText measured and the scenario, and the comparison
+  harness stays reproducible. The interesting UniText rerun is against 2.x,
+  not the 1.0 the open repository ships (its 2.0.0 moved to a shared
+  `Texture2DArray` and Burst; 2.10.0 to compute shaders). The "3–21× faster
+  than TMP" range, for the record, reproduces against TMP's dynamic atlas
+  purely by choosing scenarios — we can generate the same headline, and
+  decline to.
+- **Every Unicode algorithm ships with its full UCD conformance run** in CI,
+  on 2021.3 and Unity 6, and `Tests/Editor/PerformanceTests.cs` logs real
+  numbers as `[perf]` lines on every run.
+- **A TMP migration guide and OpenUPM listing** land with M7 (the first
+  release outsiders can run), and the WebGL demo with M11.
+- **The clean-room policy** (`CONTRIBUTING.md`) stays absolute: competitors
+  are measured as built packages and read as public documentation, never as
+  source.
 
 ## Benchmarking
 
-`Tests/Editor/PerformanceTests.cs` holds the budgets; every test logs its real
-number as a `[perf]` line, and CI runs them on 2021.3 and Unity 6.
-
-The head-to-head against TextMeshPro and UniText lives in the dev project, not
-in the package, so shipping never depends on either. Results and method are in
-`Docs/BENCHMARKS.md`; both comparisons were made **by measuring the built
-package, never by reading its source**, which `CONTRIBUTING.md` rules out.
-
-The "3–21× faster than TextMeshPro" claim that prompted the harness turns out
-to need no explanation: we reproduce that entire range ourselves against TMP's
-dynamic atlas, from 2.6× at one scenario's median to 21× at its p99, purely by
-choosing which TMP configuration to stand next to.
-
-Two things to correct about UniText before anything is published. Its 1.0 does
-**not** use one global `Texture2DArray` — measured, its font assets grow a list
-of separate 1024² textures and a label ends up with several canvas renderers,
-which is most of where our own numbers come from. And 1.0 is what the open
-repository ships, while the product is at 2.12: its 2.0.0 added a shared
-`Texture2DArray` atlas and Burst `IJobParallelFor` SDF/MSDF generation, and
-2.10.0 moved rasterization to compute shaders. **Any figure we publish has to
-name the version it measured**, and the interesting rerun is against 2.x, not
-against the one that predates the architecture we are comparing to.
+The head-to-head against TextMeshPro and UniText lives in the dev project,
+not in the package, so shipping never depends on either. Results and method
+are in `Docs/BENCHMARKS.md`; both comparisons were made by measuring the
+built package, never by reading its source, which `CONTRIBUTING.md` rules
+out.

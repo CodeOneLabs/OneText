@@ -7,10 +7,10 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M6 — atlas at scale)**. Shaping, SDF
-> rendering, the Unicode algorithms, layout, the label/input-field components
-> and a per-tile atlas with prewarming are in. Rich text and emoji are next.
-> Star/watch to follow along.
+> Status: **early development (M0–M6 done)**. Shaping, SDF rendering, the
+> Unicode algorithms, layout, the label/input-field components and a per-tile
+> atlas with prewarming are in. Next up: hardening, platform natives, then
+> rich text & emoji. Star/watch to follow along.
 
 ## Why
 
@@ -47,9 +47,13 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
-| M7 | Rich text markup, style system, inline sprites & emoji |
-| M8 | Platform natives: Windows/Linux/Android/iOS, WebGL (HarfBuzz to wasm) |
-| M9 | MSDF rendering (sharp junction corners) |
+| M7 | Platform natives: Windows/Linux/Android/iOS (WebGL comes later, with the demo) |
+| M8 | Rich text markup, style system, inline sprites & emoji (ZWJ sequences, flags, skin tones) |
+| M9 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese) |
+| M10 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |
+| M11 | WebGL (HarfBuzz to wasm) + playable browser demo |
+| M12 | MSDF rendering (sharp junction corners) |
+| M13 | Ruby (furigana), then vertical writing |
 
 See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the reasoning and the measurements
 behind each of these.
