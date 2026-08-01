@@ -6,6 +6,7 @@ Shader "HappyText/SDF"
     Properties
     {
         _GlyphTex ("Glyph Atlas", 2DArray) = "" {}
+        _ColorTex ("Colour Atlas", 2DArray) = "" {}
 
         _StencilComp ("Stencil Comparison", Float) = 8
         _Stencil ("Stencil ID", Float) = 0
@@ -54,6 +55,13 @@ Shader "HappyText/SDF"
             #include "UnityCG.cginc"
 
             UNITY_DECLARE_TEX2DARRAY(_GlyphTex);
+            // Colour glyphs (emoji, sprites) live in a second array: a
+            // Texture2DArray has one format for all its slices, so colour
+            // cannot share the R8 SDF array, and the coverage maths below would
+            // binarize a colour image into a silhouette anyway. Same material
+            // and same draw call regardless — the choice rides in a vertex
+            // channel, not in a second pass.
+            UNITY_DECLARE_TEX2DARRAY(_ColorTex);
 
             // Sweep-line slices: the mesh cuts each text line at every glyph
             // quad boundary, and each slice samples EVERY glyph covering it
@@ -70,7 +78,7 @@ Shader "HappyText/SDF"
                 float4 uvA : TEXCOORD0; // xy = tile uv, z = layer (<0 = unused), w = tile v-min
                 float4 uvB : TEXCOORD1;
                 float4 uvC : TEXCOORD3;
-                float4 vmax : TEXCOORD2; // xyz = tile v-max for A/B/C
+                float4 vmax : TEXCOORD2; // xyz = tile v-max for A/B/C, w = 1 for colour tiles
             };
 
             struct v2f
@@ -80,7 +88,7 @@ Shader "HappyText/SDF"
                 float4 uvA : TEXCOORD0;
                 float4 uvB : TEXCOORD1;
                 float4 uvC : TEXCOORD3;
-                float3 vmax : TEXCOORD2;
+                float4 vmax : TEXCOORD2;
             };
 
             v2f vert(appdata v)
@@ -91,7 +99,7 @@ Shader "HappyText/SDF"
                 o.uvA = v.uvA;
                 o.uvB = v.uvB;
                 o.uvC = v.uvC;
-                o.vmax = v.vmax.xyz;
+                o.vmax = v.vmax;
                 return o;
             }
 
@@ -108,6 +116,15 @@ Shader "HappyText/SDF"
 
             fixed4 frag(v2f i) : SV_Target
             {
+                // A colour tile is a picture, not a distance field: sample it
+                // straight and tint by the vertex colour, which is what lets a
+                // label fade its emoji out with the rest of its text.
+                if (i.vmax.w > 0.5)
+                {
+                    float3 s = float3(i.uvA.x, clamp(i.uvA.y, i.uvA.w, i.vmax.x), abs(i.uvA.z));
+                    return UNITY_SAMPLE_TEX2DARRAY(_ColorTex, s) * i.color;
+                }
+
                 float a = Coverage(i.uvA, i.vmax.x)
                         + Coverage(i.uvB, i.vmax.y)
                         + Coverage(i.uvC, i.vmax.z);

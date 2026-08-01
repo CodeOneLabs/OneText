@@ -635,6 +635,69 @@ namespace HappyText.UGUI
         public IReadOnlyList<TextQuad> Quads => _quads;
 
         /// <summary>
+        /// Emits one run of a colour font — emoji, mostly.
+        ///
+        /// The shaping half of emoji was already done: a ZWJ family is one
+        /// grapheme cluster under UAX #29 and one glyph once the font's
+        /// ligatures apply, which is why a flag or a skin-toned family arrives
+        /// here as a single glyph id. All that is left is getting the colour
+        /// out of the font and into an RGBA tile, which is what makes this the
+        /// thing TextMesh Pro cannot do at all.
+        /// </summary>
+        private void EmitColorRun(in TextRun run, FontData font, float runSize, float scale,
+            float penX, float baseline, Color32 runColor, int runIndex)
+        {
+            var colorAtlas = SharedGlyphAtlas.ColorAtlas;
+            int ppem = GlyphAtlas.QuantizePixelsPerEm(runSize);
+            float pixelsPerUnit = ppem / (float)font.UnitsPerEm;
+
+            float pen = 0f;
+            for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
+            {
+                var glyph = _layout.Glyphs[i];
+                long key = ColorKey(font, glyph.GlyphId, ppem);
+
+                var location = colorAtlas.Contains(key)
+                    ? colorAtlas.GetOrAdd(key, default)
+                    : ColorGlyphs.TryDecode(font, glyph.GlyphId, pixelsPerUnit, runColor, out var decoded)
+                        ? colorAtlas.GetOrAdd(key, decoded)
+                        : default;
+
+                if (location.HasPixels)
+                {
+                    int grapheme = _layout.GraphemeAt(glyph.Cluster);
+                    _quads.Add(new TextQuad
+                    {
+                        Position = new Vector2(
+                            penX + (pen + glyph.XOffset + location.OriginUnits.x) * scale,
+                            baseline + (glyph.YOffset + location.OriginUnits.y) * scale),
+                        Size = new Vector2(location.SizeUnits.x * scale, location.SizeUnits.y * scale),
+                        UvRect = location.UvRect,
+                        Layer = location.Layer,
+                        Color = runColor,
+                        FirstGrapheme = grapheme,
+                        LastGrapheme = grapheme,
+                        RunIndex = runIndex,
+                        Baseline = baseline,
+                        Style = run.Style,
+                        IsColor = true,
+                    });
+                }
+
+                pen += glyph.XAdvance;
+            }
+        }
+
+        /// <summary>
+        /// Cache key for a colour tile. The palette is baked into the tile, so
+        /// the text colour has to be part of the key only for fonts with a
+        /// use-the-text-colour layer — which is rare enough that keying on the
+        /// colour unconditionally would cost more cache misses than it saves.
+        /// </summary>
+        private static long ColorKey(FontData font, uint glyphId, int ppem) =>
+            ((long)font.CacheId << 40) ^ ((long)glyphId << 12) ^ ppem;
+
+        /// <summary>
         /// Writes the collected tiles into the mesh, applying reveal and the
         /// quad modifier. Split out from the build so the two costs stay
         /// distinguishable: laying text out is expensive, moving finished quads
@@ -662,7 +725,7 @@ namespace HappyText.UGUI
                 if (quad.Color.a == 0) continue;
 
                 EmitQuad(vh, quad.Position.x, quad.Position.y, quad.Size.x, quad.Size.y,
-                    quad.UvRect, quad.Layer, quad.Color);
+                    quad.UvRect, quad.Layer, quad.Color, quad.IsColor);
             }
             AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
         }
@@ -790,6 +853,16 @@ namespace HappyText.UGUI
                 float penX = _blockOrigin.x + run.X;
                 float baseline = _blockOrigin.y - run.Baseline + run.BaselineShift;
 
+                // A colour font's glyphs are pictures, not distance fields:
+                // there is nothing to merge and no seam to avoid, so they skip
+                // the clustering entirely and go one glyph to one tile.
+                if (ColorGlyphs.IsColorFont(font))
+                {
+                    EmitColorRun(run, font, runSize, scale, penX, baseline, runColor, runIndex);
+                    runIndex++;
+                    continue;
+                }
+
                 // Each cluster of ink-overlapping glyphs bakes as ONE merged SDF,
                 // so joints between connected glyphs live in the field's interior —
                 // there is no boundary left to seam.
@@ -841,6 +914,7 @@ namespace HappyText.UGUI
 
             // One upload per frame for the whole canvas, not one per label.
             AtlasFlushScheduler.Request();
+            if (SharedGlyphAtlas.ColorAtlasExists) SharedGlyphAtlas.ColorAtlas.Flush();
         }
 
         // ------------------------------------------------------------ ILayoutElement
@@ -904,22 +978,26 @@ namespace HappyText.UGUI
             (byte)(a.b * b.b / 255), (byte)(a.a * b.a / 255));
 
         private static void EmitQuad(VertexHelper vh, float x, float y, float w, float h,
-            Rect uv, int layer, Color32 c)
+            Rect uv, int layer, Color32 c, bool color = false)
         {
             int start = vh.currentVertCount;
-            AddVert(vh, x, y, uv.xMin, uv.yMin, layer, uv, c);
-            AddVert(vh, x, y + h, uv.xMin, uv.yMax, layer, uv, c);
-            AddVert(vh, x + w, y + h, uv.xMax, uv.yMax, layer, uv, c);
-            AddVert(vh, x + w, y, uv.xMax, uv.yMin, layer, uv, c);
+            AddVert(vh, x, y, uv.xMin, uv.yMin, layer, uv, c, color);
+            AddVert(vh, x, y + h, uv.xMin, uv.yMax, layer, uv, c, color);
+            AddVert(vh, x + w, y + h, uv.xMax, uv.yMax, layer, uv, c, color);
+            AddVert(vh, x + w, y, uv.xMax, uv.yMin, layer, uv, c, color);
             vh.AddTriangle(start, start + 1, start + 2);
             vh.AddTriangle(start, start + 2, start + 3);
         }
 
         private static void AddVert(VertexHelper vh, float x, float y, float u, float v,
-            int layer, Rect uvRect, Color32 c)
+            int layer, Rect uvRect, Color32 c, bool color)
         {
             var uvA = new Vector4(u, v, layer, uvRect.yMin);
-            var vmax = new Vector4(uvRect.yMax, 0f, 0f, 0f);
+            // vmax.w picks the atlas: the SDF array or the colour one. It fits
+            // in a channel the mesh already carries, so emoji cost no extra
+            // vertex data and no second draw call — which is the whole reason
+            // the colour path is a flag rather than a submesh.
+            var vmax = new Vector4(uvRect.yMax, 0f, 0f, color ? 1f : 0f);
             vh.AddVert(new Vector3(x, y), c, uvA, s_UnusedSample, vmax, s_UnusedSample, s_Normal, s_Tangent);
         }
     }

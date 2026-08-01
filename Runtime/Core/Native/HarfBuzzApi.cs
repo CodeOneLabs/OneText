@@ -56,6 +56,38 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_face_make_immutable(IntPtr face);
 
+        // --- colour glyphs (CBDT/sbix bitmaps, COLRv0 layers, CPAL palettes) ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_ot_color_has_png(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_ot_color_has_layers(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hb_ot_color_has_palettes(IntPtr face);
+
+        /// <summary>Returns a blob owning a PNG image; destroy it when done.</summary>
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_ot_color_glyph_reference_png(IntPtr font, uint glyph);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_blob_get_data(IntPtr blob, out uint length);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_blob_get_length(IntPtr blob);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe uint hb_ot_color_glyph_get_layers(IntPtr face, uint glyph,
+            uint startOffset, ref uint count, HBOtColorLayer* layers);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe uint hb_ot_color_palette_get_colors(IntPtr face,
+            uint paletteIndex, uint startOffset, ref uint count, uint* colors);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_ot_color_palette_get_count(IntPtr face);
+
         // --- subsetting (harfbuzz-subset; a separate library in HarfBuzz's
         //     build, and the reason every platform binary has to be checked
         //     for it rather than assumed to have it) ---
@@ -236,5 +268,19 @@ namespace HappyText.Native
         public int XOffset;
         public int YOffset;
         public uint Var;
+    }
+
+    /// <summary>One COLRv0 layer: a glyph to draw and which palette entry to draw it in.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBOtColorLayer
+    {
+        public uint Glyph;
+
+        /// <summary>
+        /// Index into the CPAL palette, or 0xFFFF meaning "the text colour" —
+        /// which is how a COLR font says a layer should follow the label rather
+        /// than the palette.
+        /// </summary>
+        public uint ColorIndex;
     }
 }

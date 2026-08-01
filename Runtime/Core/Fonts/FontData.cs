@@ -67,6 +67,16 @@ namespace HappyText
 
         public bool IsValid => Font != IntPtr.Zero;
 
+        /// <summary>
+        /// A stable id for this handle, for callers outside the core that need
+        /// to key a cache by "which font". The native handle is the real
+        /// identity but it is internal, and a raw pointer is not something a
+        /// frontend should be holding.
+        /// </summary>
+        public int CacheId { get; } = System.Threading.Interlocked.Increment(ref s_nextCacheId);
+
+        private static int s_nextCacheId;
+
         /// <summary>True if the font carries an OpenType variations table.</summary>
         public bool IsVariable => Face != IntPtr.Zero && HarfBuzzApi.hb_ot_var_has_data(Face) != 0;
 

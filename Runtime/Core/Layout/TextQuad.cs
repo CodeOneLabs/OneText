@@ -43,6 +43,13 @@ namespace HappyText
         /// <summary>The style in force where this tile came from.</summary>
         public TextStyle Style;
 
+        /// <summary>
+        /// True if this tile lives in the RGBA colour atlas rather than the SDF
+        /// one — a colour emoji or an inline sprite. It picks the sampler, not
+        /// a second draw call.
+        /// </summary>
+        public bool IsColor;
+
         /// <summary>Centre of the tile — the sane pivot for rotation and scaling.</summary>
         public Vector2 Center => Position + Size * 0.5f;
     }

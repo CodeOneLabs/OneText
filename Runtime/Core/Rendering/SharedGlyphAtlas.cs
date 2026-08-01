@@ -17,8 +17,29 @@ namespace HappyText
         private const string ShaderName = "HappyText/SDF";
 
         private static GlyphAtlas s_atlas;
+        private static ColorGlyphAtlas s_colorAtlas;
         private static Material s_material;
         private static int s_references;
+
+        /// <summary>
+        /// The shared RGBA atlas for colour emoji and inline sprites, created on
+        /// first use — a project with no colour glyphs never pays for it.
+        /// </summary>
+        public static ColorGlyphAtlas ColorAtlas
+        {
+            get
+            {
+                if (s_colorAtlas != null && !s_colorAtlas.IsUsable) s_colorAtlas = null;
+                if (s_colorAtlas != null) return s_colorAtlas;
+
+                s_colorAtlas = new ColorGlyphAtlas();
+                if (s_material != null) s_material.SetTexture("_ColorTex", s_colorAtlas.Texture);
+                return s_colorAtlas;
+            }
+        }
+
+        /// <summary>True when a colour atlas exists — asking does not create one.</summary>
+        public static bool ColorAtlasExists => s_colorAtlas != null && s_colorAtlas.IsUsable;
 
         /// <summary>The shared atlas, creating it on first use.</summary>
         public static GlyphAtlas Atlas
@@ -135,6 +156,10 @@ namespace HappyText
                     hideFlags = HideFlags.HideAndDontSave,
                 };
                 s_material.SetTexture("_GlyphTex", Atlas.Texture);
+                // Only if one exists: creating the colour atlas here would cost
+                // 4 MB to every project that never draws an emoji.
+                if (s_colorAtlas != null && s_colorAtlas.IsUsable)
+                    s_material.SetTexture("_ColorTex", s_colorAtlas.Texture);
                 return s_material;
             }
         }
@@ -157,6 +182,8 @@ namespace HappyText
 
             s_atlas?.Dispose();
             s_atlas = null;
+            s_colorAtlas?.Dispose();
+            s_colorAtlas = null;
             if (s_material == null) return;
 
             if (Application.isPlaying) Object.Destroy(s_material);
