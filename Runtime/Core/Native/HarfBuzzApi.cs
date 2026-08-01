@@ -59,6 +59,12 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_buffer_guess_segment_properties(IntPtr buffer);
 
+        internal const int HB_DIRECTION_LTR = 4;
+        internal const int HB_DIRECTION_RTL = 5;
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_buffer_set_direction(IntPtr buffer, int direction);
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_shape(IntPtr font, IntPtr buffer, IntPtr features, uint numFeatures);
 

@@ -33,24 +33,33 @@ namespace HappyText
             }
         }
 
+        /// <summary>Run direction for shaping. Auto lets HarfBuzz guess from content.</summary>
+        public enum Direction { Auto, LeftToRight, RightToLeft }
+
         /// <summary>
-        /// Shape <paramref name="text"/> with <paramref name="font"/>,
+        /// Shape a substring of <paramref name="text"/> with <paramref name="font"/>,
         /// appending glyphs in visual order to <paramref name="output"/>.
+        /// Direction should come from BiDi level parity when shaping runs.
         /// </summary>
-        public void Shape(FontData font, string text, List<ShapedGlyph> output)
+        public void Shape(FontData font, string text, int start, int length,
+            Direction direction, List<ShapedGlyph> output)
         {
             if (font == null || !font.IsValid) throw new ArgumentException("Invalid font.", nameof(font));
             if (output == null) throw new ArgumentNullException(nameof(output));
-            if (string.IsNullOrEmpty(text)) return;
+            if (string.IsNullOrEmpty(text) || length <= 0) return;
 
             HarfBuzzApi.hb_buffer_reset(_buffer);
             unsafe
             {
                 fixed (char* p = text)
                 {
-                    HarfBuzzApi.hb_buffer_add_utf16(_buffer, (ushort*)p, text.Length, 0, text.Length);
+                    HarfBuzzApi.hb_buffer_add_utf16(_buffer, (ushort*)p, text.Length, (uint)start, length);
                 }
                 HarfBuzzApi.hb_buffer_guess_segment_properties(_buffer);
+                if (direction == Direction.LeftToRight)
+                    HarfBuzzApi.hb_buffer_set_direction(_buffer, HarfBuzzApi.HB_DIRECTION_LTR);
+                else if (direction == Direction.RightToLeft)
+                    HarfBuzzApi.hb_buffer_set_direction(_buffer, HarfBuzzApi.HB_DIRECTION_RTL);
                 HarfBuzzApi.hb_shape(font.Font, _buffer, IntPtr.Zero, 0);
 
                 HBGlyphInfo* infos = HarfBuzzApi.hb_buffer_get_glyph_infos(_buffer, out uint count);
@@ -65,6 +74,10 @@ namespace HappyText
                 }
             }
         }
+
+        /// <summary>Shape an entire string as a single auto-direction run.</summary>
+        public void Shape(FontData font, string text, List<ShapedGlyph> output) =>
+            Shape(font, text, 0, text?.Length ?? 0, Direction.Auto, output);
 
         public void Dispose()
         {

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HappyText.Unicode;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -26,6 +27,7 @@ namespace HappyText.UGUI
         private GlyphAtlas _atlas;
         private Material _sdfMaterial;
         private readonly List<ShapedGlyph> _glyphs = new List<ShapedGlyph>();
+        private readonly List<BidiRuns.Run> _runs = new List<BidiRuns.Run>();
 
         public string Text
         {
@@ -117,32 +119,39 @@ namespace HappyText.UGUI
             vh.Clear();
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
-            _glyphs.Clear();
-            _shaper.Shape(_font, _text, _glyphs);
-
             float scale = _fontSize / _font.UnitsPerEm;
             var rect = GetPixelAdjustedRect();
             float penX = rect.xMin;
             float baseline = rect.center.y;
             var c = (Color32)color;
 
-            // Pass 1: place quads.
+            // Pass 1: BiDi-split the paragraph into visual runs, shape each
+            // with its resolved direction, and place quads left to right.
+            BidiRuns.GetVisualRuns(_text, BidiAlgorithm.AutoDirection, _runs);
             _quads.Clear();
-            foreach (var glyph in _glyphs)
+            foreach (var run in _runs)
             {
-                var loc = _atlas.GetOrAdd(_font, glyph.GlyphId);
-                var quad = new QuadInfo { HasPixels = loc.HasPixels };
-                if (loc.HasPixels)
+                _glyphs.Clear();
+                _shaper.Shape(_font, _text, run.Start, run.Length,
+                    run.IsRightToLeft ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
+                    _glyphs);
+
+                foreach (var glyph in _glyphs)
                 {
-                    quad.XMin = penX + (glyph.XOffset + loc.OriginUnits.x) * scale;
-                    quad.YMin = baseline + (glyph.YOffset + loc.OriginUnits.y) * scale;
-                    quad.XMax = quad.XMin + loc.SizeUnits.x * scale;
-                    quad.YMax = quad.YMin + loc.SizeUnits.y * scale;
-                    quad.Uv = loc.UvRect;
-                    quad.Layer = loc.Layer;
+                    var loc = _atlas.GetOrAdd(_font, glyph.GlyphId);
+                    var quad = new QuadInfo { HasPixels = loc.HasPixels };
+                    if (loc.HasPixels)
+                    {
+                        quad.XMin = penX + (glyph.XOffset + loc.OriginUnits.x) * scale;
+                        quad.YMin = baseline + (glyph.YOffset + loc.OriginUnits.y) * scale;
+                        quad.XMax = quad.XMin + loc.SizeUnits.x * scale;
+                        quad.YMax = quad.YMin + loc.SizeUnits.y * scale;
+                        quad.Uv = loc.UvRect;
+                        quad.Layer = loc.Layer;
+                    }
+                    _quads.Add(quad);
+                    penX += glyph.XAdvance * scale;
                 }
-                _quads.Add(quad);
-                penX += glyph.XAdvance * scale;
             }
 
             // Pass 2: emit. Where neighboring quads overlap in x (connected

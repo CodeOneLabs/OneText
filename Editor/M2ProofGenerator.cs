@@ -118,6 +118,41 @@ namespace HappyText.Editor
             return label;
         }
 
+        /// <summary>Mixed-direction (BiDi) render: Arabic with embedded digits and Latin.</summary>
+        public static void M3Proof()
+        {
+            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            const int W = 1500, H = 560;
+
+            var camGo = new GameObject("BidiCamera");
+            var cam = camGo.AddComponent<Camera>();
+            cam.backgroundColor = new Color(0.12f, 0.12f, 0.14f, 1f);
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
+            cam.targetTexture = rt;
+
+            var canvasGo = new GameObject("BidiCanvas");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+
+            // RTL base with an embedded number and embedded Latin — the
+            // classic BiDi cases TextMesh Pro cannot lay out.
+            CreateLabel(canvasGo.transform, ArabicFont, "العدد 123 يظهر بشكل صحيح!", 84f, 140f);
+            CreateLabel(canvasGo.transform, ArabicFont, "قال المطور Hello World ثم أكمل", 84f, 0f);
+            CreateLabel(canvasGo.transform, ArabicFont, "نسبة النجاح 100% في الاختبار", 84f, -140f);
+
+            Canvas.ForceUpdateCanvases();
+            cam.Render();
+            Save(rt, Path.Combine(outDir, "happytext-m3-bidi.png"), W, H);
+
+            cam.targetTexture = null;
+            UnityEngine.Object.DestroyImmediate(rt);
+            UnityEngine.Object.DestroyImmediate(canvasGo);
+            UnityEngine.Object.DestroyImmediate(camGo);
+            Debug.Log("M3 proof written");
+        }
+
         /// <summary>Large-type render for inspecting joint seams up close.</summary>
         public static void SeamProof()
         {
