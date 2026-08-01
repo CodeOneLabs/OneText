@@ -373,6 +373,7 @@ namespace HappyText
 
         public void Dispose()
         {
+            ColorGlyphs.Forget(CacheId);
             DisposeThreadHandles();
             if (Font != IntPtr.Zero) { HarfBuzzApi.hb_font_destroy(Font); Font = IntPtr.Zero; }
             if (_ownsFace)

@@ -69,7 +69,12 @@ namespace HappyText
 
         private sealed class Shelf
         {
-            public int Y, Height, X;
+            /// <summary>Rows this shelf owns. Fixed when the shelf is created.</summary>
+            public int Y, Capacity;
+
+            /// <summary>Height currently served, and the fill cursor.</summary>
+            public int Height, X;
+
             public int LiveTiles;
         }
 
@@ -200,7 +205,12 @@ namespace HappyText
                 for (int si = 0; si < state.Shelves.Count; si++)
                 {
                     var shelf = state.Shelves[si];
-                    if (shelf.LiveTiles == 0) shelf.Height = Mathf.Max(shelf.Height, h);
+                    // An empty shelf may re-type itself, but only within the
+                    // rows it owns. Growing past them writes a tall tile into
+                    // the next shelf's pixels while that shelf's entries still
+                    // resolve to their old UVs — silent corruption of live
+                    // tiles, and invisible until someone looks at the atlas.
+                    if (shelf.LiveTiles == 0 && h <= shelf.Capacity) shelf.Height = h;
                     if (h > shelf.Height || shelf.X + w > _textureSize) continue;
                     x = shelf.X;
                     y = shelf.Y;
@@ -213,7 +223,10 @@ namespace HappyText
 
                 if (state.YCursor + h <= _textureSize)
                 {
-                    var shelf = new Shelf { Y = state.YCursor, Height = h, X = w, LiveTiles = 1 };
+                    var shelf = new Shelf
+                    {
+                        Y = state.YCursor, Capacity = h, Height = h, X = w, LiveTiles = 1,
+                    };
                     state.YCursor += h;
                     state.Shelves.Add(shelf);
                     x = 0;
@@ -238,9 +251,25 @@ namespace HappyText
             _lru.Remove(node);
             entry.Node = null;
 
+            // Wipe the tile rather than leave it for a bilinear tap to find.
+            var data = Texture.GetPixelData<Color32>(0, entry.Layer);
+            var blank = new Color32(0, 0, 0, 0);
+            for (int row = 0; row < entry.Height; row++)
+            {
+                int at = (entry.Y + row) * _textureSize + entry.X;
+                for (int col = 0; col < entry.Width; col++) data[at + col] = blank;
+            }
+            _dirty = true;
+
             var shelf = _layers[entry.Layer].Shelves[entry.ShelfIndex];
             shelf.LiveTiles--;
-            if (shelf.LiveTiles == 0) shelf.X = 0; // a shelf only comes back whole
+            // A shelf only comes back whole: partial reuse would need free-span
+            // bookkeeping, and colour tiles are too few for that to pay.
+            if (shelf.LiveTiles == 0)
+            {
+                shelf.X = 0;
+                shelf.Height = shelf.Capacity;
+            }
             _evictions++;
             Version++;
             return true;
@@ -265,9 +294,21 @@ namespace HappyText
             for (int i = 0; i < data.Length; i++) data[i] = blank;
         }
 
-        private Rect UvRectOf(int x, int y, int w, int h) => new Rect(
-            x / (float)_textureSize, y / (float)_textureSize,
-            w / (float)_textureSize, h / (float)_textureSize);
+        /// <summary>
+        /// The tile's uv rect, inset by half a texel.
+        ///
+        /// Tiles pack flush against each other and the sampler is bilinear, so
+        /// sampling exactly at the boundary blends in the neighbour's edge
+        /// texel — and since an evicted tile's pixels are never cleared, that
+        /// neighbour may be something that is no longer even in the atlas.
+        /// </summary>
+        private Rect UvRectOf(int x, int y, int w, int h)
+        {
+            const float inset = 0.5f;
+            return new Rect(
+                (x + inset) / _textureSize, (y + inset) / _textureSize,
+                (w - inset * 2f) / _textureSize, (h - inset * 2f) / _textureSize);
+        }
 
         /// <summary>Uploads pending writes. Cheap: colour tiles change rarely.</summary>
         public void Flush()

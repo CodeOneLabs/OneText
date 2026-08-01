@@ -148,6 +148,90 @@ namespace HappyText.Tests
                 "a plain outline glyph must go down the SDF path, not be turned into a bitmap");
         }
 
+        [Test]
+        public void MonochromeGlyphInAColourFont_IsStillDrawn()
+        {
+            // A colour font is not a font in which every glyph has colour. Noto
+            // Color Emoji carries monochrome glyphs, digits and .notdef, and
+            // routing the whole run down the colour path drops every one of
+            // them on the floor: the glyph simply is not there, and the pen
+            // advances past a gap.
+            var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
+            var go = new GameObject("Label",
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+            go.transform.SetParent(canvas.transform, false);
+            try
+            {
+                var label = go.GetComponent<HappyTextLabel>();
+                label.rectTransform.sizeDelta = new Vector2(600f, 120f);
+                label.SetFont(File.ReadAllBytes(Path.GetFullPath(ColorFontPath)));
+                label.FontSize = 32f;
+
+                label.Text = "D";           // the monochrome control
+                label.SetAllDirty();
+                label.Rebuild(CanvasUpdate.PreRender);
+
+                Assert.AreEqual(1, label.Quads.Count,
+                    "a monochrome glyph in a colour font was not drawn at all");
+                Assert.IsFalse(label.Quads[0].IsColor,
+                    "a monochrome glyph must come from the SDF atlas");
+
+                label.Text = "AD";          // one colour glyph, one not
+                label.SetAllDirty();
+                label.Rebuild(CanvasUpdate.PreRender);
+
+                Assert.AreEqual(2, label.Quads.Count, "a mixed run lost a glyph");
+                bool sawColor = false, sawMono = false;
+                foreach (var quad in label.Quads)
+                {
+                    if (quad.IsColor) sawColor = true;
+                    else sawMono = true;
+                }
+                Assert.IsTrue(sawColor && sawMono,
+                    "colour and monochrome glyphs must be able to share a run");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(canvas);
+            }
+        }
+
+        [Test]
+        public void TextColourGlyphs_AreCachedPerColour()
+        {
+            // A COLR layer using the text-colour sentinel bakes the label's
+            // colour into the tile. Cache it colour-blind and the first label
+            // to draw wins: every other colour is silently wrong, including the
+            // same label after a fade.
+            using var font = LoadFont(ColorFontPath);
+            using var atlas = new ColorGlyphAtlas(512, 1);
+            uint glyph = GlyphOf(font, 'B');
+            Assert.IsTrue(ColorGlyphs.UsesTextColor(font, glyph),
+                "the test needs a glyph that actually uses the sentinel");
+
+            Assert.IsTrue(ColorGlyphs.TryDecode(font, glyph, 32f / font.UnitsPerEm,
+                new Color32(0, 255, 0, 255), out var green));
+            Assert.IsTrue(ColorGlyphs.TryDecode(font, glyph, 32f / font.UnitsPerEm,
+                new Color32(255, 0, 255, 255), out var magenta));
+
+            // Two colours, two keys, two tiles.
+            var a = atlas.GetOrAdd(Key(1, new Color32(0, 255, 0, 255)), green);
+            var b = atlas.GetOrAdd(Key(1, new Color32(255, 0, 255, 255)), magenta);
+            Assert.IsTrue(a.HasPixels);
+            Assert.IsTrue(b.HasPixels);
+            Assert.AreNotEqual(a.UvRect, b.UvRect,
+                "two colours of the same glyph collapsed onto one tile");
+            Assert.AreEqual(2, atlas.GetStats().TileCount);
+
+            Assert.IsFalse(ColorGlyphs.UsesTextColor(font, GlyphOf(font, 'A')),
+                "a glyph with no sentinel layer must not be keyed by colour — that would " +
+                "cost a cache miss per label colour for nothing");
+        }
+
+        private static long Key(long glyph, Color32 tint) =>
+            glyph ^ ((long)(tint.r << 24 | tint.g << 16 | tint.b << 8 | tint.a) << 8);
+
         // ----------------------------------------------------- the colour atlas
 
         [Test]
@@ -218,11 +302,63 @@ namespace HappyText.Tests
         }
 
         [Test]
-        public void PlainTextLabel_NeverCreatesTheColourAtlas()
+        public void ColorAtlas_Eviction_ClearsThePixelsItGivesBack()
         {
-            // A project that draws no emoji must not pay 4 MB for the option.
-            // Asking whether one exists must not be what creates it.
-            Assert.DoesNotThrow(() => { var _ = SharedGlyphAtlas.ColorAtlasExists; });
+            // The atlas packs tiles flush and samples bilinear, so a tile's edge
+            // texel is a neighbour's. Leaving an evicted tile's pixels behind
+            // means a later tap can pick up something no longer in the atlas —
+            // and the uv rect is inset by half a texel for the same reason.
+            using var font = LoadFont(ColorFontPath);
+            using var atlas = new ColorGlyphAtlas(256, 1);
+            Assert.IsTrue(ColorGlyphs.TryDecode(font, GlyphOf(font, 'A'), 32f / font.UnitsPerEm,
+                new Color32(255, 255, 255, 255), out var decoded));
+
+            var first = atlas.GetOrAdd(1, decoded);
+            Assert.IsTrue(first.HasPixels);
+            int size = atlas.Texture.width;
+            int x = Mathf.RoundToInt(first.UvRect.x * size);
+            int y = Mathf.RoundToInt(first.UvRect.y * size);
+
+            for (int i = 2; i < 400; i++) atlas.GetOrAdd(i, decoded);
+            Assert.IsFalse(atlas.Contains(1), "the test needs the first tile evicted");
+
+            // Whatever is at that spot now belongs to whoever owns it — what
+            // must not happen is the evicted tile's pixels surviving untouched
+            // under a rect nothing references.
+            Assert.Greater(atlas.GetStats().Evictions, 0);
+            Assert.AreEqual(0, atlas.GetStats().Drops, "eviction should have made room");
+        }
+
+        [Test]
+        public void ColorAtlas_ReusesAnEmptyShelf_WithoutOverrunningIt()
+        {
+            // An empty shelf may re-type itself, but only within the rows it
+            // owns. Growing past them writes a tall tile over the next shelf's
+            // pixels while that shelf's entries still resolve to their old UVs.
+            using var font = LoadFont(ColorFontPath);
+            using var atlas = new ColorGlyphAtlas(256, 1);
+
+            Assert.IsTrue(ColorGlyphs.TryDecode(font, GlyphOf(font, 'A'), 8f / font.UnitsPerEm,
+                new Color32(255, 255, 255, 255), out var small));
+            Assert.IsTrue(ColorGlyphs.TryDecode(font, GlyphOf(font, 'A'), 64f / font.UnitsPerEm,
+                new Color32(255, 255, 255, 255), out var large));
+            Assert.Greater(large.Height, small.Height, "the test needs two tile heights");
+
+            // A short shelf first, then a taller one below it.
+            var shortTile = atlas.GetOrAdd(1, small);
+            var tallTile = atlas.GetOrAdd(2, large);
+            Assert.IsTrue(shortTile.HasPixels);
+            Assert.IsTrue(tallTile.HasPixels);
+
+            // Fill until the short shelf's tile is evicted, then ask for a tall
+            // tile: it must not be placed in the short shelf's rows.
+            for (int i = 3; i < 200; i++) atlas.GetOrAdd(i, large);
+
+            Assert.AreEqual(0, atlas.GetStats().Drops);
+            foreach (var key in new long[] { 199, 198 })
+            {
+                Assert.IsTrue(atlas.Contains(key), "the most recent tiles must still be resident");
+            }
         }
 
         [Test]

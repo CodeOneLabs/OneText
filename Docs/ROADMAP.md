@@ -277,7 +277,34 @@ iOS xcframework's Xcode integration, which has the most moving parts. CI has
 never run at all, because the repository has no remote yet. Reports welcome;
 that is the point of shipping it.
 
-## M8 — Rich text, sprites, emoji
+## M8 — Rich text, sprites, emoji — **mostly done**
+
+Done: markup, named styles, the cluster mapping, cluster-aware reveal with
+per-cluster events, the per-glyph vertex hook, and colour glyphs (CBDT
+bitmaps, COLRv0 layers) in a second RGBA array sampled by the same shader and
+the same draw call.
+
+Still open, and honestly so: **inline `<sprite>` rendering** — the tag parses,
+takes an index and reserves a placeholder so carets and reveal count it, but
+nothing draws it yet; the RGBA atlas it will use is already there.
+**Variation selectors** VS15/VS16, which should decide whether a cluster goes
+to the text font or the emoji one. And **`<style=…>` on an inline run** applies
+size, colour, spacing and weight but not font or axes — a style's font only
+takes effect as a label's base style, because a run's font is chosen during
+itemization from the label's own tables.
+
+Two things the roadmap said that turned out differently. The test face is
+authored rather than vendored: `Tests/Fonts/ColorGlyphs.ttf` is 1.3 KB built
+by the script beside it, holding a two-layer COLR glyph, one using the
+text-colour sentinel, a CBDT PNG with a transparent border, a monochrome
+control and a ligature. Noto Color Emoji would have worked at 10.7 MB of
+someone else's font carried forever to exercise two code paths, and
+`CffShapes.otf` had already set the better precedent. And COLRv1 is explicitly
+out: it is a paint graph rather than a layer list, and it deserves a milestone
+rather than a half-implementation that renders some fonts wrong.
+
+The original plan follows.
+
 
 Markup (`<b> <i> <color> <size> <font> <align> <mark> <nobr> <sprite>`) rides
 on the run splitting the layout engine already does: a style range becomes

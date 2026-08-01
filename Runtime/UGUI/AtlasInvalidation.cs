@@ -27,6 +27,7 @@ namespace HappyText.UGUI
         private static readonly List<Graphic> s_users = new List<Graphic>();
         private static GlyphAtlas s_atlas;
         private static int s_version;
+        private static int s_colorVersion;
         private static int s_consecutive;
         private static int s_backoff;
         private static bool s_warned;
@@ -46,6 +47,7 @@ namespace HappyText.UGUI
             s_users.Clear();
             s_atlas = null;
             s_version = 0;
+            s_colorVersion = 0;
             s_consecutive = 0;
             s_backoff = 0;
             s_warned = false;
@@ -71,7 +73,16 @@ namespace HappyText.UGUI
             if (!SharedGlyphAtlas.Exists) return;
 
             var atlas = SharedGlyphAtlas.Atlas;
-            if (atlas == s_atlas && atlas.Version == s_version)
+            // The colour atlas evicts too, and a mesh drawing an emoji has that
+            // tile's uv rect baked into it exactly as a text mesh does. Watching
+            // only the SDF atlas leaves an evicted emoji sampling whatever was
+            // written over it — the very failure this class exists to prevent,
+            // on the other atlas.
+            int colorVersion = SharedGlyphAtlas.ColorAtlasExists
+                ? SharedGlyphAtlas.ColorAtlas.Version
+                : 0;
+
+            if (atlas == s_atlas && atlas.Version == s_version && colorVersion == s_colorVersion)
             {
                 s_consecutive = 0;
                 return;
@@ -79,6 +90,7 @@ namespace HappyText.UGUI
 
             s_atlas = atlas;
             s_version = atlas.Version;
+            s_colorVersion = colorVersion;
 
             if (s_backoff > 0)
             {

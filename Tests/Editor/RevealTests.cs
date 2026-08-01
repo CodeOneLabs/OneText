@@ -130,20 +130,22 @@ namespace HappyText.Tests
             return label;
         }
 
+        /// <summary>
+        /// Rebuilds and returns the number of quads actually in the mesh.
+        ///
+        /// Counted from the mesh, not by re-applying the reveal rule to the
+        /// quad list: doing the latter would pass even if the emitter ignored
+        /// the reveal entirely, because the test would be checking its own
+        /// arithmetic rather than the label's.
+        /// </summary>
         private static int DrawnQuads(HappyTextLabel label)
         {
             label.SetAllDirty();
             label.Rebuild(CanvasUpdate.PreRender);
-            return CountVisible(label);
-        }
 
-        private static int CountVisible(HappyTextLabel label)
-        {
-            int visible = 0;
-            int max = label.MaxVisibleGraphemes;
-            foreach (var quad in label.Quads)
-                if (max < 0 || quad.LastGrapheme < max) visible++;
-            return visible;
+            // Read the mesh the label actually handed the canvas renderer.
+            var mesh = label.canvasRenderer.GetMesh();
+            return mesh == null ? 0 : mesh.vertexCount / 4;
         }
 
         [Test]
@@ -239,6 +241,64 @@ namespace HappyText.Tests
             for (int i = 0; i < before.Count; i++)
                 Assert.AreEqual(before[i].Position, label.Quads[i].Position,
                     "a tile moved when the reveal changed");
+        }
+
+        [Test]
+        public void Reveal_FiresOneEventPerClusterItPasses()
+        {
+            var label = NewLabel(LatinFontPath, "Hamburgefonstiv");
+            label.MaxVisibleGraphemes = 0;
+
+            var fired = new List<int>();
+            label.GraphemeRevealed.AddListener(fired.Add);
+
+            label.MaxVisibleGraphemes = 1;
+            CollectionAssert.AreEqual(new[] { 0 }, fired);
+
+            // A typewriter that jumps several clusters in one frame — a
+            // fast-forward, or a low frame rate — still has to fire each one,
+            // because a dialogue system is listening for every character.
+            fired.Clear();
+            label.MaxVisibleGraphemes = 5;
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, fired,
+                "skipping ahead must still report every cluster it passed");
+
+            fired.Clear();
+            label.MaxVisibleGraphemes = 5;
+            Assert.IsEmpty(fired, "setting the same value must fire nothing");
+        }
+
+        [Test]
+        public void Reveal_ReusesTheLayout()
+        {
+            // The claim the quad hook is built on: revealing more text is a
+            // mesh rebuild, not a layout. Measured by identity — a re-run
+            // engine rebuilds the run and glyph lists from scratch, so holding
+            // the counts and the first run's identity across a reveal step is
+            // what "not re-run" looks like from outside.
+            var label = NewLabel(LatinFontPath, "Hamburgefonstiv");
+            label.MaxVisibleGraphemes = -1;
+            DrawnQuads(label);
+
+            var layout = label.LayoutResult;
+            int runs = layout.Runs.Count, glyphs = layout.Glyphs.Count;
+            float width = layout.Width;
+
+            for (int i = 0; i < label.GraphemeCount; i++)
+            {
+                label.MaxVisibleGraphemes = i;
+                DrawnQuads(label);
+                Assert.AreSame(layout, label.LayoutResult, "the layout object was replaced");
+                Assert.AreEqual(runs, layout.Runs.Count);
+                Assert.AreEqual(glyphs, layout.Glyphs.Count);
+                Assert.AreEqual(width, layout.Width, 0.0001f);
+            }
+
+            // And changing something layout DOES depend on must re-run it.
+            label.Text = "Something else entirely";
+            DrawnQuads(label);
+            Assert.AreNotEqual(width, label.LayoutResult.Width,
+                "changing the text must re-lay it out");
         }
 
         // ------------------------------------------------------- the quad hook

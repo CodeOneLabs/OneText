@@ -68,6 +68,48 @@ namespace HappyText.UGUI
         private string _parsedFrom;
         private bool _parsedRich;
 
+        /// <summary>
+        /// Everything the laid-out result depends on. Compared by value, so a
+        /// rebuild that changes none of it reuses the layout.
+        /// </summary>
+        private readonly struct LayoutKey : System.IEquatable<LayoutKey>
+        {
+            private readonly string _text;
+            private readonly float _width, _height, _size, _lineSpacing;
+            private readonly TextAlignment _alignment;
+            private readonly TextWrap _wrap;
+            private readonly TextOverflow _overflow;
+            private readonly int _generation;
+
+            public LayoutKey(string text, float width, float height, float size, float lineSpacing,
+                TextAlignment alignment, TextWrap wrap, TextOverflow overflow, int generation)
+            {
+                _text = text;
+                _width = width;
+                _height = height;
+                _size = size;
+                _lineSpacing = lineSpacing;
+                _alignment = alignment;
+                _wrap = wrap;
+                _overflow = overflow;
+                _generation = generation;
+            }
+
+            public bool Equals(LayoutKey other) =>
+                ReferenceEquals(_text, other._text) &&
+                _width.Equals(other._width) && _height.Equals(other._height) &&
+                _size.Equals(other._size) && _lineSpacing.Equals(other._lineSpacing) &&
+                _alignment == other._alignment && _wrap == other._wrap &&
+                _overflow == other._overflow && _generation == other._generation;
+        }
+
+        private LayoutKey _layoutKey;
+        private bool _layoutValid;
+
+        // Bumped by anything the key cannot see: a font change, a style edit, a
+        // markup re-parse. Cheaper and safer than trying to hash the world.
+        private int _layoutGeneration;
+
         // Local-space anchor of the layout origin (top-left of the text block).
         private Vector2 _blockOrigin;
         private Vector2 _scrollOffset;
@@ -249,6 +291,7 @@ namespace HappyText.UGUI
             // reused: the alternative is a label rendering last frame's face.
             ReleaseFonts();
             _parsedFrom = null;
+            _layoutGeneration++;
             SetVerticesDirty();
             SetLayoutDirty();
         }
@@ -295,6 +338,7 @@ namespace HappyText.UGUI
         protected override void OnDestroy()
         {
             AtlasInvalidation.Unregister(this);
+            StyleInvalidation.Unregister(this);
             ReleaseFonts();
             _engine?.Dispose();
             _engine = null;
@@ -317,6 +361,7 @@ namespace HappyText.UGUI
         private void InvalidateText()
         {
             _parsedFrom = null;
+            _layoutGeneration++;
             SetVerticesDirty();
             SetLayoutDirty();
         }
@@ -354,6 +399,7 @@ namespace HappyText.UGUI
 
         private void ReleaseFonts()
         {
+            _layoutGeneration++;
             _fonts?.Dispose();
             _fonts = null;
             // Only fonts this label loaded from raw bytes are ours to destroy;
@@ -463,11 +509,15 @@ namespace HappyText.UGUI
                     : settings != null ? settings.DefaultFont : null;
                 if (main != null)
                 {
-                    // A style's axis settings sit under the label's own: the
-                    // label is the more specific instruction.
+                    // One precedence story throughout: a style wins for
+                    // everything it sets, and the label's own fields are the
+                    // fallback for what it does not. The label cannot tell a
+                    // deliberate 32 from a default 32, so "the label is more
+                    // specific" is not a rule it can actually implement — and
+                    // having font follow one rule while axes followed the
+                    // opposite was the worst of both.
                     var axes = _variations;
-                    if (axes.Count == 0 && _style != null &&
-                        _style.Sets(HappyTextStyle.Fields.Variations))
+                    if (_style != null && _style.Sets(HappyTextStyle.Fields.Variations))
                     {
                         _styleVariations.Clear();
                         _styleVariations.AddRange(_style.Variations);
@@ -522,7 +572,22 @@ namespace HappyText.UGUI
             // wraps when asked to, but alignment needs to know the box — an
             // RTL single-line label still has to sit against the right edge.
             float maxHeight = _overflow == TextOverflow.Overflow ? 0f : rect.height;
-            _engine.Layout(_displayText, BuildSettings(rect.width, maxHeight), _layout);
+
+            // Laying out is the expensive half: line-break analysis, grapheme
+            // segmentation, bidi and shaping, all of which depend on the text
+            // and the box and on nothing else. Revealing one more cluster,
+            // ticking an animation or running a quad modifier changes neither,
+            // and re-running it every frame for them is exactly the cost the
+            // post-layout hook exists to avoid — so the result is kept until
+            // something it actually depends on moves.
+            var key = new LayoutKey(_displayText, rect.width, maxHeight, EffectiveFontSize,
+                EffectiveLineSpacing, _alignment, _wrap, _overflow, _layoutGeneration);
+            if (!_layoutValid || !key.Equals(_layoutKey))
+            {
+                _engine.Layout(_displayText, BuildSettings(rect.width, maxHeight), _layout);
+                _layoutKey = key;
+                _layoutValid = true;
+            }
 
             float top = rect.yMax - _verticalAlignment switch
             {
@@ -645,57 +710,127 @@ namespace HappyText.UGUI
         /// thing TextMesh Pro cannot do at all.
         /// </summary>
         private void EmitColorRun(in TextRun run, FontData font, float runSize, float scale,
-            float penX, float baseline, Color32 runColor, int runIndex)
+            float penX, float baseline, Color32 runColor, int runIndex, GlyphAtlas sdfAtlas)
         {
             var colorAtlas = SharedGlyphAtlas.ColorAtlas;
             int ppem = GlyphAtlas.QuantizePixelsPerEm(runSize);
             float pixelsPerUnit = ppem / (float)font.UnitsPerEm;
+            int runTextEnd = run.TextStart + run.TextLength;
 
             float pen = 0f;
             for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
             {
                 var glyph = _layout.Glyphs[i];
-                long key = ColorKey(font, glyph.GlyphId, ppem);
+                float x = penX + (pen + glyph.XOffset) * scale;
 
-                var location = colorAtlas.Contains(key)
-                    ? colorAtlas.GetOrAdd(key, default)
-                    : ColorGlyphs.TryDecode(font, glyph.GlyphId, pixelsPerUnit, runColor, out var decoded)
-                        ? colorAtlas.GetOrAdd(key, decoded)
-                        : default;
-
-                if (location.HasPixels)
+                // A colour font is not a font in which every glyph has colour.
+                // Noto Color Emoji carries monochrome glyphs, digits and
+                // .notdef, and the earlier version of this dropped every one of
+                // them on the floor — a whole run went down the colour path and
+                // anything that failed to decode simply advanced the pen. So
+                // the decision is per glyph, and the fallback is the ordinary
+                // SDF tile rather than nothing.
+                if (TryEmitColorGlyph(font, glyph, ppem, pixelsPerUnit, runColor, colorAtlas,
+                        x, baseline, scale, run, runIndex, runTextEnd, i))
                 {
-                    int grapheme = _layout.GraphemeAt(glyph.Cluster);
-                    _quads.Add(new TextQuad
-                    {
-                        Position = new Vector2(
-                            penX + (pen + glyph.XOffset + location.OriginUnits.x) * scale,
-                            baseline + (glyph.YOffset + location.OriginUnits.y) * scale),
-                        Size = new Vector2(location.SizeUnits.x * scale, location.SizeUnits.y * scale),
-                        UvRect = location.UvRect,
-                        Layer = location.Layer,
-                        Color = runColor,
-                        FirstGrapheme = grapheme,
-                        LastGrapheme = grapheme,
-                        RunIndex = runIndex,
-                        Baseline = baseline,
-                        Style = run.Style,
-                        IsColor = true,
-                    });
+                    pen += glyph.XAdvance;
+                    continue;
                 }
 
+                var sdf = sdfAtlas.GetOrAdd(font, glyph.GlyphId, runSize);
+                if (sdf.HasPixels)
+                {
+                    AddQuad(sdf.OriginUnits, sdf.SizeUnits, sdf.UvRect, sdf.Layer,
+                        x, baseline + glyph.YOffset * scale, scale, runColor,
+                        run, runIndex, ClusterRange(i, runTextEnd), isColor: false);
+                }
                 pen += glyph.XAdvance;
             }
         }
 
+        private bool TryEmitColorGlyph(FontData font, in ShapedGlyph glyph, int ppem,
+            float pixelsPerUnit, Color32 runColor, ColorGlyphAtlas colorAtlas,
+            float x, float baseline, float scale, in TextRun run, int runIndex,
+            int runTextEnd, int glyphIndex)
+        {
+            bool followsText = ColorGlyphs.UsesTextColor(font, glyph.GlyphId);
+            long key = ColorKey(font, glyph.GlyphId, ppem, followsText ? runColor : default);
+
+            ColorGlyphAtlas.ColorLocation location;
+            if (colorAtlas.Contains(key)) location = colorAtlas.GetOrAdd(key, default);
+            else if (ColorGlyphs.TryDecode(font, glyph.GlyphId, pixelsPerUnit, runColor, out var decoded))
+                location = colorAtlas.GetOrAdd(key, decoded);
+            else return false;
+
+            if (!location.HasPixels) return false;
+
+            AddQuad(location.OriginUnits, location.SizeUnits, location.UvRect, location.Layer,
+                x, baseline + glyph.YOffset * scale, scale, runColor,
+                run, runIndex, ClusterRange(glyphIndex, runTextEnd), isColor: true);
+            return true;
+        }
+
+        private void AddQuad(Vector2 originUnits, Vector2 sizeUnits, Rect uv, int layer,
+            float x, float baseline, float scale, Color32 color,
+            in TextRun run, int runIndex, (int First, int Last) graphemes, bool isColor)
+        {
+            _quads.Add(new TextQuad
+            {
+                Position = new Vector2(x + originUnits.x * scale, baseline + originUnits.y * scale),
+                Size = new Vector2(sizeUnits.x * scale, sizeUnits.y * scale),
+                UvRect = uv,
+                Layer = layer,
+                Color = color,
+                FirstGrapheme = graphemes.First,
+                LastGrapheme = graphemes.Last,
+                RunIndex = runIndex,
+                Baseline = baseline,
+                Style = run.Style,
+                IsColor = isColor,
+            });
+        }
+
         /// <summary>
-        /// Cache key for a colour tile. The palette is baked into the tile, so
-        /// the text colour has to be part of the key only for fonts with a
-        /// use-the-text-colour layer — which is rare enough that keying on the
-        /// colour unconditionally would cost more cache misses than it saves.
+        /// The grapheme clusters one glyph covers.
+        ///
+        /// A ligature is one glyph with one cluster value spanning several
+        /// characters — "fi" is two, lam-alef is two, and the shaper reports
+        /// only where it starts. Its end is where the *next* glyph starts, so
+        /// that is what this looks for. Getting it wrong shows a ligature one
+        /// reveal step early, with its second letter appearing before its turn.
         /// </summary>
-        private static long ColorKey(FontData font, uint glyphId, int ppem) =>
-            ((long)font.CacheId << 40) ^ ((long)glyphId << 12) ^ ppem;
+        private (int First, int Last) ClusterRange(int glyphIndex, int runTextEnd)
+        {
+            int start = _layout.Glyphs[glyphIndex].Cluster;
+            int end = runTextEnd;
+            // Clusters run ascending in logical order and descending in a
+            // right-to-left run's visual order, so both neighbours are checked
+            // and the nearest one above wins.
+            for (int i = 0; i < _layout.Glyphs.Count; i++)
+            {
+                int other = _layout.Glyphs[i].Cluster;
+                if (other > start && other < end) end = other;
+            }
+            return (_layout.GraphemeAt(start), _layout.GraphemeAt(Mathf.Max(start, end - 1)));
+        }
+
+        /// <summary>
+        /// Cache key for a colour tile.
+        /// </summary>
+        private static long ColorKey(FontData font, uint glyphId, int ppem, Color32 tint)
+        {
+            long key = ((long)font.CacheId << 40) ^ ((long)glyphId << 12) ^ ppem;
+            // The tint is part of the key only for glyphs that actually bake it
+            // in — a COLR layer using the "use the text colour" sentinel. Every
+            // other tile is colour-independent, and keying them by colour would
+            // cost a cache miss per label colour for nothing. Leaving it out
+            // for the ones that do bake it in is worse: the first label to draw
+            // wins and every other colour is silently wrong, including the same
+            // label after a fade.
+            if (tint.a != 0 || tint.r != 0 || tint.g != 0 || tint.b != 0)
+                key ^= (long)(tint.r << 24 | tint.g << 16 | tint.b << 8 | tint.a) << 8;
+            return key;
+        }
 
         /// <summary>
         /// Writes the collected tiles into the mesh, applying reveal and the
@@ -753,11 +888,29 @@ namespace HappyText.UGUI
             set
             {
                 int clamped = value < 0 ? -1 : value;
-                if (_maxVisibleGraphemes == clamped) return;
+                int previous = _maxVisibleGraphemes;
+                if (previous == clamped) return;
                 _maxVisibleGraphemes = clamped;
                 SetVerticesDirty();
+
+                // One event per cluster that just became visible, in order —
+                // not one per assignment. A typewriter that jumps forward
+                // several clusters in a frame (a fast-forward, a low frame
+                // rate) still has to fire the sound effect for each, which is
+                // what a dialogue system is actually listening for.
+                if (_graphemeRevealed == null || clamped < 0 || previous < 0) return;
+                for (int i = previous; i < clamped; i++) _graphemeRevealed.Invoke(i);
             }
         }
+
+        [SerializeField] private UnityEvent<int> _graphemeRevealed = new UnityEvent<int>();
+
+        /// <summary>
+        /// Raised once per grapheme cluster as the reveal passes it, with that
+        /// cluster's index. The hook dialogue systems need for per-character
+        /// sounds, portrait changes and punctuation pauses.
+        /// </summary>
+        public UnityEvent<int> GraphemeRevealed => _graphemeRevealed;
 
         /// <summary>Grapheme clusters in the laid-out text — the reveal's end.</summary>
         public int GraphemeCount => EnsureLayout().GraphemeCount;
@@ -790,7 +943,11 @@ namespace HappyText.UGUI
             get => _animationTime;
             set
             {
-                if (Mathf.Approximately(_animationTime, value)) return;
+                // Exact compare, not Mathf.Approximately: its tolerance is
+                // relative, so once the clock is large enough a whole frame's
+                // delta falls inside it and the animation silently stops. The
+                // only thing worth skipping here is an exact no-op.
+                if (_animationTime == value) return;
                 _animationTime = value;
                 SetVerticesDirty();
             }
@@ -858,7 +1015,7 @@ namespace HappyText.UGUI
                 // the clustering entirely and go one glyph to one tile.
                 if (ColorGlyphs.IsColorFont(font))
                 {
-                    EmitColorRun(run, font, runSize, scale, penX, baseline, runColor, runIndex);
+                    EmitColorRun(run, font, runSize, scale, penX, baseline, runColor, runIndex, atlas);
                     runIndex++;
                     continue;
                 }

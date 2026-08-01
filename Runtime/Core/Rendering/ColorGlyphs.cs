@@ -92,6 +92,34 @@ namespace HappyText
         public static bool IsColorFont(FontData font) => SupportedBy(font) != Support.None;
 
         /// <summary>
+        /// True if any COLR layer of this glyph asks for the text colour, so a
+        /// cache of the baked tile has to be keyed by that colour. Most glyphs
+        /// do not, and keying every tile by colour would cost a miss per label
+        /// colour for nothing.
+        /// </summary>
+        public static unsafe bool UsesTextColor(FontData font, uint glyphId)
+        {
+            if ((SupportedBy(font) & Support.Layers) == 0) return false;
+
+            uint count = 0;
+            uint total = HarfBuzzApi.hb_ot_color_glyph_get_layers(font.Face, glyphId, 0, ref count, null);
+            if (total == 0 || total > MaxLayers) return false;
+
+            var layers = stackalloc HBOtColorLayer[(int)total];
+            count = total;
+            HarfBuzzApi.hb_ot_color_glyph_get_layers(font.Face, glyphId, 0, ref count, layers);
+            for (uint i = 0; i < count; i++)
+                if (layers[i].ColorIndex == UseTextColor) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Ceiling on what a font may make us put on the stack. A count comes
+        /// from the font file, and a font file is untrusted input.
+        /// </summary>
+        private const uint MaxLayers = 256;
+
+        /// <summary>
         /// Decodes one glyph in colour, or returns false if this glyph has none
         /// and should go down the ordinary SDF path.
         ///
@@ -172,6 +200,9 @@ namespace HappyText
 
         // -------------------------------------------------------------- layers
 
+        /// <summary>Same reason as <c>MaxLayers</c>: the count comes from the file.</summary>
+        private const uint MaxPaletteEntries = 4096;
+
         [ThreadStatic] private static List<Color32> t_palette;
 
         private static unsafe bool TryDecodeLayers(FontData font, uint glyphId, float pixelsPerUnit,
@@ -182,7 +213,7 @@ namespace HappyText
             uint count = 0;
             uint total = HarfBuzzApi.hb_ot_color_glyph_get_layers(
                 font.Face, glyphId, 0, ref count, null);
-            if (total == 0) return false;
+            if (total == 0 || total > MaxLayers) return false;
 
             var layers = stackalloc HBOtColorLayer[(int)total];
             count = total;
@@ -248,6 +279,7 @@ namespace HappyText
                 uint count = 0;
                 uint total = HarfBuzzApi.hb_ot_color_palette_get_colors(font.Face, 0, 0, ref count, null);
                 if (total == 0) return palette;
+                if (total > MaxPaletteEntries) total = MaxPaletteEntries;
 
                 var colors = stackalloc uint[(int)total];
                 count = total;
@@ -295,7 +327,7 @@ namespace HappyText
             // 2x2 supersampling: enough to stop a fill looking cut out with a
             // knife, and cheap because a colour glyph is baked once.
             const int samples = 2;
-            var crossings = new List<float>(16);
+            var crossings = t_crossings ??= new List<(float X, int Winding)>(16);
 
             for (int y = 0; y < height; y++)
             {
@@ -312,16 +344,24 @@ namespace HappyText
                             if (a.y == b.y) continue;
                             if (unitY < Mathf.Min(a.y, b.y) || unitY >= Mathf.Max(a.y, b.y)) continue;
                             float t = (unitY - a.y) / (b.y - a.y);
-                            crossings.Add(a.x + t * (b.x - a.x));
+                            crossings.Add((a.x + t * (b.x - a.x), b.y > a.y ? 1 : -1));
                         }
                     }
                     if (crossings.Count < 2) continue;
-                    crossings.Sort();
+                    crossings.Sort(s_byCrossing);
 
-                    for (int c = 0; c + 1 < crossings.Count; c += 2)
+                    // Nonzero winding, not even-odd. TrueType outlines are
+                    // filled nonzero, and real emoji shapes are unions of
+                    // overlapping same-direction contours — even-odd punches
+                    // holes through exactly those.
+                    int winding = 0;
+                    for (int c = 0; c + 1 < crossings.Count; c++)
                     {
-                        float x0 = (crossings[c] - origin.x) * pixelsPerUnit;
-                        float x1 = (crossings[c + 1] - origin.x) * pixelsPerUnit;
+                        winding += crossings[c].Winding;
+                        if (winding == 0) continue;
+
+                        float x0 = (crossings[c].X - origin.x) * pixelsPerUnit;
+                        float x1 = (crossings[c + 1].X - origin.x) * pixelsPerUnit;
                         int first = Mathf.Max(0, Mathf.FloorToInt(x0));
                         int last = Mathf.Min(width - 1, Mathf.CeilToInt(x1));
                         for (int x = first; x <= last; x++)
@@ -334,7 +374,14 @@ namespace HappyText
                     }
                 }
             }
+
+            for (int i = 0; i < coverage.Length; i++) coverage[i] = Mathf.Clamp01(coverage[i]);
         }
+
+        [ThreadStatic] private static List<(float X, int Winding)> t_crossings;
+
+        private static readonly Comparison<(float X, int Winding)> s_byCrossing =
+            (a, b) => a.X.CompareTo(b.X);
 
         /// <summary>Source-over, in straight alpha.</summary>
         private static void Composite(Color32[] pixels, float[] coverage, Color32 color)
@@ -359,5 +406,13 @@ namespace HappyText
 
         /// <summary>Drops the per-face cache; call after unloading fonts.</summary>
         public static void ClearCache() => s_support.Clear();
+
+        /// <summary>
+        /// Forgets one font's answer. Called from <see cref="FontData.Dispose"/>
+        /// — labels reload their fonts whenever a style or a font field changes,
+        /// and every reload is a new CacheId, so without this the table grows
+        /// for the lifetime of the editor.
+        /// </summary>
+        internal static void Forget(int cacheId) => s_support.Remove(cacheId);
     }
 }
