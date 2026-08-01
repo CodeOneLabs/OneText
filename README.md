@@ -52,7 +52,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
 | M7 | Platform natives: Windows/Linux/Android/iOS (WebGL comes later, with the demo) |
-| M8 | Rich text markup, style system, inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
+| M8 | Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
 | M9 | Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
 | M10 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese) |
 | M11 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |

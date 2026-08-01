@@ -213,6 +213,23 @@ Inline sprites (`<sprite>` from a sprite-sheet asset) share the RGBA array
 and the same quad path — for the game icons in dialogue that are the other
 half of what people use TMP sprite assets for.
 
+**Named styles** are the style system's backbone, and the answer to TMP's
+material-preset hell — presets welded to a specific atlas texture, fallback
+glyphs ignoring your outline, runtime font swaps silently dropping the
+preset. Ours can be pure data because nothing about rendering is welded to
+an atlas. A style is an asset — font, size, variable axes, color, spacing,
+and later decoration and animation defaults — that a label references as its
+base and markup references by name (`<style=title>`). Labels store the
+reference, not baked values, so editing a style updates every label that
+uses it, in the editor and at runtime, through the same registry pattern the
+atlas invalidation already uses. Inheritance is a single `extends` level
+with explicit overrides — the full CSS cascade is a debugging trap and stays
+out. Styles are created and added as assets (extension *is* authoring), and
+a runtime mutation API makes theming — dark mode, colorblind palettes — a
+one-line style swap. The quiet payoff arrives with M10: locale-keyed style
+variants mean switching language swaps the font without losing the outline,
+which is today a manual per-locale ritual that breaks in builds.
+
 Two pieces of infrastructure land in this milestone because animation (M9)
 needs them and only the engine can provide them. First, **cluster-aware
 reveal**: the typewriter primitive is `maxVisibleGraphemes`, not
