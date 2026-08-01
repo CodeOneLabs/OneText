@@ -32,6 +32,21 @@ namespace HappyText.UGUI
         [Tooltip("Sprites <sprite=index> draws, in the same atlas and draw call as the text.")]
         [SerializeField] private HappyTextSpriteSheet _sprites;
 
+        [Tooltip("BCP 47 language tag — ja, ko, zh-Hans. Drives OpenType locl, keys font " +
+                 "fallback so Han unification is not a lottery, and selects line-breaking " +
+                 "tailorings. Empty means the project default.")]
+        [SerializeField] private string _language = "";
+
+        [Tooltip("Kinsoku severity: which characters may not start or end a line.")]
+        [SerializeField] private Unicode.AsianTypography.Kinsoku _kinsoku =
+            Unicode.AsianTypography.Kinsoku.Off;
+
+        [Tooltip("Quarter-em gap between Han/Kana and Latin, as East Asian layout specs require.")]
+        [SerializeField] private bool _cjkLatinSpacing;
+
+        [Tooltip("Compress full-width punctuation (約物詰め).")]
+        [SerializeField] private bool _punctuationCompression;
+
         [Tooltip("Font asset to render with. Create one from any .ttf/.otf: " +
                  "right-click the font file, HappyText > Create Font Asset.")]
         [SerializeField] private HappyFontAsset _font;
@@ -109,9 +124,30 @@ namespace HappyText.UGUI
         private LayoutKey _layoutKey;
         private bool _layoutValid;
 
+        // The quad cache's own validity: the layout it was built from, and the
+        // atlas version whose uv rects it baked.
+        private bool _quadsValid, _quadsLayoutKeyValid;
+        private int _quadsLayoutGeneration = -1;
+        private int _quadsAtlasVersion = -1;
+
         // Bumped by anything the key cannot see: a font change, a style edit, a
         // markup re-parse. Cheaper and safer than trying to hash the world.
         private int _layoutGeneration;
+
+        /// <summary>
+        /// How many times this label has actually laid text out. Exposed
+        /// because "animating does not re-lay out" is a claim about work not
+        /// done, and a test that compares results cannot tell work-not-done
+        /// from work-redone-identically.
+        /// </summary>
+        public int LayoutRuns => _layoutRuns;
+
+        private int _layoutRuns;
+
+        /// <summary>Same, for the quad build — the other half of a rebuild.</summary>
+        public int QuadBuilds => _quadBuilds;
+
+        private int _quadBuilds;
 
         // Local-space anchor of the layout origin (top-left of the text block).
         private Vector2 _blockOrigin;
@@ -339,6 +375,32 @@ namespace HappyText.UGUI
 
         private float SpriteAspect(int index) => _sprites != null ? _sprites.AspectOf(index) : 1f;
 
+        /// <summary>BCP 47 language tag for this label.</summary>
+        public string Language
+        {
+            get => _language;
+            set
+            {
+                if (_language == value) return;
+                _language = value;
+                // The locale changes shaping, fallback and wrapping, so this is
+                // a re-layout rather than a redraw.
+                ReleaseFonts();
+                InvalidateText();
+            }
+        }
+
+        /// <summary>Kinsoku severity, if this label is Japanese or Chinese.</summary>
+        public Unicode.AsianTypography.Kinsoku Kinsoku
+        {
+            get => _kinsoku;
+            set { _kinsoku = value; InvalidateText(); }
+        }
+
+        private static bool IsKorean(string language) =>
+            !string.IsNullOrEmpty(language) &&
+            (language.StartsWith("ko", System.StringComparison.OrdinalIgnoreCase));
+
         private int NamedSpriteIndex(string spriteName) =>
             _sprites != null ? _sprites.IndexOf(spriteName) : -1;
 
@@ -446,14 +508,18 @@ namespace HappyText.UGUI
 
         private void Update()
         {
-            if (!Application.isPlaying) return;
+            if (!Application.isPlaying || !_animate) return;
             EnsureAnimator();
-            if (!IsAnimating && _maxVisibleGraphemes < 0) return;
+            // Only labels with a time-varying effect tick. A finished typewriter
+            // with no effects, or a label whose only effect has run to
+            // completion, would otherwise dirty its vertices every frame forever
+            // and do nothing with them.
+            if (_animator.IsEmpty) return;
 
             // Animation advances on the label's own clock so a paused game
             // pauses its text; anything wanting another clock turns Animate off
             // and drives AnimationTime itself.
-            if (_animate) AnimationTime = _animationTime + Time.deltaTime;
+            AnimationTime = _animationTime + Time.deltaTime;
         }
 
         /// <summary>Style spans over <see cref="DisplayText"/>, or null for plain text.</summary>
@@ -621,6 +687,15 @@ namespace HappyText.UGUI
                 ResolveFontOverride = NamedFont,
                 ResolveNamedStyle = ApplyNamedStyle,
                 ResolveSpriteAspect = SpriteAspect,
+                Language = _language,
+                Kinsoku = _kinsoku,
+                // Korean word wrap follows the locale rather than a toggle: a
+                // Korean line in a Japanese UI still wants Korean wrapping, and
+                // asking the author to remember that is asking them to get it
+                // wrong.
+                KoreanWordWrap = IsKorean(_language),
+                CjkLatinSpacing = _cjkLatinSpacing,
+                PunctuationCompression = _punctuationCompression,
                 Spans = Spans,
                 Alignments = _markup.HasMarkup && _markup.Alignments.Count > 0
                     ? _markup.Alignments
@@ -657,6 +732,8 @@ namespace HappyText.UGUI
                 _engine.Layout(_displayText, BuildSettings(rect.width, maxHeight), _layout);
                 _layoutKey = key;
                 _layoutValid = true;
+                _quadsValid = false;
+                _layoutRuns++;
             }
 
             float top = rect.yMax - _verticalAlignment switch
@@ -988,7 +1065,17 @@ namespace HappyText.UGUI
         {
             long emitStartedAt = AtlasDiagnostics.Now;
             EnsureAnimator();
-            _animator.NoteReveal(_maxVisibleGraphemes, _layout.GraphemeCount, _animationTime);
+            // A frozen clock would leave every appearance effect at t=0 — which
+            // is alpha 0, which is text that has vanished. In the editor, and
+            // for anyone who left AnimationTime alone, effects are shown
+            // finished rather than never-started: a designer typing <fade> into
+            // a label must not watch their text disappear.
+            // "Running" means something is advancing the clock: play mode with
+            // Animate on, or anyone who has moved AnimationTime themselves. A
+            // label sitting in the Scene view with neither is shown finished.
+            bool clockRunning = (Application.isPlaying && _animate) || _animationTime > 0f;
+            _animator.NoteReveal(_maxVisibleGraphemes, _layout.GraphemeCount,
+                clockRunning ? _animationTime : float.NegativeInfinity);
             var context = new TextQuadContext(_layout, _layout.GraphemeCount, _animationTime);
 
             _drawn.Clear();
@@ -1011,8 +1098,11 @@ namespace HappyText.UGUI
                 if (quad.Color.a == 0) continue;
 
                 _drawn.Add(quad);
-                EmitQuad(vh, quad.Position.x, quad.Position.y, quad.Size.x, quad.Size.y,
-                    quad.UvRect, quad.Layer, quad.Color, quad.IsColor);
+                if (quad.Rotation != 0f)
+                    EmitRotatedQuad(vh, quad);
+                else
+                    EmitQuad(vh, quad.Position.x, quad.Position.y, quad.Size.x, quad.Size.y,
+                        quad.UvRect, quad.Layer, quad.Color, quad.IsColor);
             }
             AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
         }
@@ -1145,6 +1235,25 @@ namespace HappyText.UGUI
             // Project Settings replaces the atlas underneath us.
             var atlas = SharedGlyphAtlas.Atlas;
             CharsetRecorder.Record(DisplayText, EffectiveFontSize);
+
+            // Quad generation depends on the layout and on the atlas, and on
+            // nothing an animation frame touches. Regenerating it per frame —
+            // clustering every run, hashing every tile, walking the grapheme
+            // table per quad — is precisely the "rebuild time" this design
+            // promises animated text does not pay.
+            if (_quadsValid && _quadsLayoutGeneration == _layoutGeneration &&
+                _quadsAtlasVersion == atlas.Version && _quadsLayoutKeyValid)
+            {
+                _quadBuilds++;
+            _quadsValid = true;
+            _quadsLayoutGeneration = _layoutGeneration;
+            _quadsAtlasVersion = atlas.Version;
+            _quadsLayoutKeyValid = true;
+            EmitQuads(vh);
+                AtlasFlushScheduler.Request();
+                if (SharedGlyphAtlas.ColorAtlasExists) SharedGlyphAtlas.ColorAtlas.Flush();
+                return;
+            }
 
             _quads.Clear();
             int runIndex = 0;
@@ -1313,6 +1422,37 @@ namespace HappyText.UGUI
             vh.AddTriangle(start, start + 1, start + 2);
             vh.AddTriangle(start, start + 2, start + 3);
         }
+
+        /// <summary>
+        /// A tile turned about its own centre. Separate from the axis-aligned
+        /// path because that one is the overwhelmingly common case and a
+        /// sin/cos per corner is not something to pay for a still letter.
+        /// </summary>
+        private static void EmitRotatedQuad(VertexHelper vh, in TextQuad quad)
+        {
+            float radians = quad.Rotation * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(radians), sin = Mathf.Sin(radians);
+            var centre = quad.Center;
+            var half = quad.Size * 0.5f;
+            var uv = quad.UvRect;
+
+            Vector2 Corner(float sx, float sy)
+            {
+                float x = sx * half.x, y = sy * half.y;
+                return centre + new Vector2(x * cos - y * sin, x * sin + y * cos);
+            }
+
+            int start = vh.currentVertCount;
+            AddVertAt(vh, Corner(-1f, -1f), uv.xMin, uv.yMin, quad);
+            AddVertAt(vh, Corner(-1f, 1f), uv.xMin, uv.yMax, quad);
+            AddVertAt(vh, Corner(1f, 1f), uv.xMax, uv.yMax, quad);
+            AddVertAt(vh, Corner(1f, -1f), uv.xMax, uv.yMin, quad);
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start, start + 2, start + 3);
+        }
+
+        private static void AddVertAt(VertexHelper vh, Vector2 at, float u, float v, in TextQuad quad) =>
+            AddVert(vh, at.x, at.y, u, v, quad.Layer, quad.UvRect, quad.Color, quad.IsColor);
 
         private static void AddVert(VertexHelper vh, float x, float y, float u, float v,
             int layer, Rect uvRect, Color32 c, bool color)

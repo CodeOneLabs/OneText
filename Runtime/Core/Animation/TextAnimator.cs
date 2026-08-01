@@ -57,13 +57,14 @@ namespace HappyText
                 _revealedAt = grown;
             }
 
-            // Everything up to the reveal point that has no time yet gets this
-            // one. A label that starts fully revealed therefore has every
-            // cluster revealed at time zero, which is what makes an appearance
-            // effect play once on a label nobody is typing.
+            // Everything up to the reveal point that has no time yet is stamped
+            // now. A label that starts fully revealed therefore stamps every
+            // cluster at the current clock, which is what makes an appearance
+            // effect play once on a label nobody is typing rather than never.
             int limit = revealed < 0 ? clusterCount : Mathf.Min(revealed, clusterCount);
             for (int i = 0; i < limit; i++)
-                if (_revealedAt[i] < 0f) _revealedAt[i] = time;
+                if (_revealedAt[i] < 0f && !float.IsNegativeInfinity(_revealedAt[i]))
+                    _revealedAt[i] = time;
 
             // Clusters past the reveal point are un-revealed again: rewinding a
             // typewriter has to rewind its fades too.
@@ -81,8 +82,14 @@ namespace HappyText
                 context.Time,
                 cluster,
                 context.GraphemeCount,
-                revealedAt >= 0f ? 1f : 0f,
-                revealedAt >= 0f ? Mathf.Max(0f, context.Time - revealedAt) : 0f,
+                revealedAt > float.NegativeInfinity && revealedAt < 0f ? 0f : 1f,
+                // A stamp of -infinity means "revealed, and the clock is not
+                // running": appearance effects see infinite elapsed time and
+                // show themselves finished. Without it a still label with a
+                // fade on it is a label with no text.
+                float.IsNegativeInfinity(revealedAt) ? float.MaxValue
+                    : revealedAt >= 0f ? Mathf.Max(0f, context.Time - revealedAt)
+                    : 0f,
                 quad.Center);
 
             var combined = TextEffectOutput.Identity;
@@ -118,21 +125,11 @@ namespace HappyText
 
             quad.Position += output.Translate;
 
-            if (output.RotationDegrees != 0f)
-            {
-                // The quad emitter is axis-aligned, so a rotation is carried as
-                // a displacement of the tile about its own centre rather than a
-                // true rotation of its corners. It reads correctly for the
-                // small angles text effects use and costs nothing; a real
-                // per-corner rotation needs the emitter to take four points,
-                // which is the next thing this hook should grow.
-                float radians = output.RotationDegrees * Mathf.Deg2Rad;
-                var offset = quad.Center - centre;
-                var rotated = new Vector2(
-                    offset.x * Mathf.Cos(radians) - offset.y * Mathf.Sin(radians),
-                    offset.x * Mathf.Sin(radians) + offset.y * Mathf.Cos(radians));
-                quad.Position += rotated - offset;
-            }
+            // Carried to the emitter, which rotates the four corners about the
+            // tile's centre. Displacing the centre about itself — the obvious
+            // thing to try when the emitter is axis-aligned — is identically
+            // zero, which is a rotation effect that does nothing at all.
+            quad.Rotation += output.RotationDegrees;
 
             if (output.Tint != Color.white)
             {

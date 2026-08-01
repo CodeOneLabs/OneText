@@ -104,6 +104,38 @@ namespace HappyText
         /// </summary>
         public System.Func<int, float> ResolveSpriteAspect;
 
+        /// <summary>
+        /// BCP 47 language tag for this text — "ja", "ko", "zh-Hans".
+        ///
+        /// It does three things, and each of them is a complaint from a
+        /// community that has been asking. It reaches HarfBuzz so `locl`
+        /// selects regional forms; it keys the fallback stack, so Han
+        /// unification stops being a lottery and a Japanese label resolves 直
+        /// from the Japanese font even when a Chinese font sits higher in the
+        /// chain; and it picks the line-breaking tailorings below, because
+        /// Korean word wrap is a per-locale rule and not a global toggle.
+        /// </summary>
+        public string Language;
+
+        /// <summary>Kinsoku severity for this text. Off by default.</summary>
+        public Unicode.AsianTypography.Kinsoku Kinsoku;
+
+        /// <summary>
+        /// Apply the UAX #14 Korean tailoring: break at spaces, not between
+        /// syllables. Set from the locale rather than globally — a Korean line
+        /// in a Japanese UI still wants Korean wrapping.
+        /// </summary>
+        public bool KoreanWordWrap;
+
+        /// <summary>
+        /// Insert the quarter-em gap East Asian specs call for between Han/Kana
+        /// and Latin runs.
+        /// </summary>
+        public bool CjkLatinSpacing;
+
+        /// <summary>Compress full-width punctuation (約物詰め).</summary>
+        public bool PunctuationCompression;
+
         public static TextLayoutSettings Default(FontStack fonts, float fontSize) =>
             new TextLayoutSettings
             {

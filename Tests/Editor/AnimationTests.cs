@@ -345,6 +345,24 @@ namespace HappyText.Tests
             Assert.Greater(label.canvasRenderer.GetMesh().vertexCount, 0);
         }
 
+        [Test]
+        public void AppearanceEffects_ShowFinished_WhenNothingIsAdvancingTheClock()
+        {
+            // A designer typing <fade> into a label in the Scene view must not
+            // watch their text disappear. With no clock running there is no
+            // "moment the character's turn came", so the honest answer is to
+            // show the effect finished rather than never-started — the latter
+            // is alpha zero, which is text that has vanished.
+            var label = NewLabel("<fade>visible in the editor</fade>");
+            label.AnimationTime = 0f;
+            var quads = Draw(label);
+
+            Assert.Greater(quads.Count, 0, "an unanimated label with <fade> drew nothing at all");
+            foreach (var quad in quads)
+                Assert.AreEqual(255, quad.Color.a,
+                    "a frozen clock left the fade at zero alpha, so the text is invisible");
+        }
+
         // ------------------------------------------------------------- the API
 
         [Test]

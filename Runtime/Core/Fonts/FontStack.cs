@@ -53,6 +53,15 @@ namespace HappyText
         private sealed class Entry
         {
             public FontData Regular;
+
+            /// <summary>
+            /// BCP 47 tag this family is for, or null for "any". Han
+            /// unification means one codepoint is drawn differently in Japanese
+            /// and Chinese, and without this the fallback *order* decides which
+            /// a reader gets — so a Japanese player sees Chinese glyph shapes
+            /// because someone listed the Chinese font first.
+            /// </summary>
+            public string Language;
             public readonly FontData[] Explicit = new FontData[4];  // indexed by Face
             public readonly FontData[] Instanced = new FontData[4]; // built from variable axes
             public bool[] Attempted = new bool[4];
@@ -96,6 +105,18 @@ namespace HappyText
         public int Count => _fonts.Count;
 
         public void Add(FontData font) => Add(font, null, null, null);
+
+        /// <summary>
+        /// Adds a family for a specific language. When a label names the same
+        /// language, this family wins over anything earlier in the stack that
+        /// merely covers the character — which is how a Japanese label gets 直
+        /// from the Japanese font with a Chinese font sitting above it.
+        /// </summary>
+        public void Add(FontData font, string language)
+        {
+            Add(font, null, null, null);
+            if (_entries.Count > 0) _entries[_entries.Count - 1].Language = language;
+        }
 
         /// <summary>
         /// Adds a family: a regular face and, optionally, the real bold and
@@ -168,15 +189,62 @@ namespace HappyText
         /// the emoji form of a character no colour font has should still draw
         /// the character.
         /// </summary>
-        public FontData Resolve(int codepoint, bool bold, bool italic, Presentation presentation)
+        public FontData Resolve(int codepoint, bool bold, bool italic, Presentation presentation) =>
+            Resolve(codepoint, bold, italic, presentation, null);
+
+        /// <summary>
+        /// Same, keyed by language.
+        ///
+        /// This is the Han unification fix. 直 is one codepoint with different
+        /// correct shapes in Japanese and Chinese, and with a plain
+        /// first-font-that-covers-it walk, which one a reader sees depends on
+        /// the order somebody happened to list the fallbacks in. A label that
+        /// says it is Japanese gets the Japanese font.
+        /// </summary>
+        public FontData Resolve(int codepoint, bool bold, bool italic, Presentation presentation,
+            string language)
         {
-            var regular = presentation == Presentation.Any
-                ? Resolve(codepoint)
-                : ResolveForPresentation(codepoint, presentation);
+            var regular = ResolveForLanguage(codepoint, language);
+            if (regular == null)
+            {
+                regular = presentation == Presentation.Any
+                    ? Resolve(codepoint)
+                    : ResolveForPresentation(codepoint, presentation);
+            }
             if (!bold && !italic) return regular;
 
             var face = (bold ? Face.Bold : 0) | (italic ? Face.Italic : 0);
             return TryGetStyled(regular, face, out var styled) ? styled : regular;
+        }
+
+        /// <summary>
+        /// The first family declared for this language that covers the
+        /// character, or null when none is — in which case ordinary coverage
+        /// order decides, which is the right answer for a character the locale
+        /// has no opinion about.
+        /// </summary>
+        private FontData ResolveForLanguage(int codepoint, string language)
+        {
+            if (string.IsNullOrEmpty(language)) return null;
+            foreach (var entry in _entries)
+            {
+                if (entry.Language == null || !LanguageMatches(entry.Language, language)) continue;
+                if (entry.Regular.HasGlyph(codepoint)) return entry.Regular;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Prefix matching on the primary subtag: a font declared "zh" serves
+        /// "zh-Hans", and one declared "zh-Hant" does not serve "zh-Hans".
+        /// Full BCP 47 negotiation is a library; this is the part that matters.
+        /// </summary>
+        private static bool LanguageMatches(string fontLanguage, string wanted)
+        {
+            if (string.Equals(fontLanguage, wanted, StringComparison.OrdinalIgnoreCase)) return true;
+            return wanted.Length > fontLanguage.Length &&
+                   wanted.StartsWith(fontLanguage, StringComparison.OrdinalIgnoreCase) &&
+                   wanted[fontLanguage.Length] == '-';
         }
 
         private FontData ResolveForPresentation(int codepoint, Presentation presentation)

@@ -61,6 +61,15 @@ namespace HappyText
             EnsureCapacity(n);
             LineBreaker.Analyze(text, _opportunities);
             SuppressNoBreakOpportunities(settings, n);
+            // Tailorings, in the order the specs layer them: the Korean rule
+            // decides where syllables may break at all, then kinsoku takes away
+            // the breaks that would strand punctuation.
+            // Thai and its neighbours have no spaces, and UAX #14 explicitly
+            // defers them to dictionary analysis — so this is where the gap
+            // between "ships Thai shaping" and "ships Thai" closes.
+            DictionaryLineBreaker.Apply(text, _opportunities);
+            if (settings.KoreanWordWrap) AsianTypography.ApplyKoreanWordWrap(text, _opportunities);
+            AsianTypography.ApplyKinsoku(text, _opportunities, settings.Kinsoku);
             TextSegmenter.GraphemeBoundaries(text, _graphemes);
             Array.Clear(_graphemeStart, 0, n + 1);
             foreach (int boundary in _graphemes) _graphemeStart[boundary] = true;
@@ -187,7 +196,7 @@ namespace HappyText
                         var presentation = PresentationAt(text, i, width, runEnd);
                         var font = styled
                             ? ResolveFont(settings, style, cp, presentation)
-                            : settings.Fonts.Resolve(cp, false, false, presentation);
+                            : settings.Fonts.Resolve(cp, false, false, presentation, settings.Language);
                         if (current == null)
                         {
                             current = font;
@@ -240,7 +249,7 @@ namespace HappyText
                 _scratch.Clear();
                 _shaper.Shape(item.Font, text, item.Start, item.End - item.Start,
                     (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
-                    _scratch);
+                    _scratch, settings.Language);
 
                 float scale = item.FontSize / item.Font.UnitsPerEm;
                 int trackingUnits = TrackingUnits(item);
@@ -294,7 +303,8 @@ namespace HappyText
                 var overridden = settings.ResolveFontOverride(style.FontOverride);
                 if (overridden != null && overridden.IsValid) return overridden;
             }
-            return settings.Fonts.Resolve(codepoint, style.Bold, style.Italic, presentation);
+            return settings.Fonts.Resolve(codepoint, style.Bold, style.Italic, presentation,
+                settings.Language);
         }
 
         /// <summary>
@@ -530,7 +540,7 @@ namespace HappyText
             int glyphStart = result.Glyphs.Count;
             _shaper.Shape(item.Font, text, start, end - start,
                 (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
-                result.Glyphs);
+                result.Glyphs, settings.Language);
 
             float scale = item.FontSize / item.Font.UnitsPerEm;
             // Letter spacing is baked into the glyphs' own advances, exactly as
@@ -554,6 +564,8 @@ namespace HappyText
                 }
             }
 
+            ApplyAsianSpacing(text, settings, result, item, glyphStart);
+
             float width = 0f;
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
                 width += result.Glyphs[i].XAdvance * scale;
@@ -571,6 +583,55 @@ namespace HappyText
                 Style = item.Style,
                 BaselineShift = item.Style.BaselineShiftEm * item.FontSize,
             };
+        }
+
+        /// <summary>
+        /// The two East Asian spacing rules, written into glyph advances so
+        /// everything downstream — wrapping, alignment, the caret, the mesh —
+        /// sees one consistent width.
+        ///
+        /// The CJK–Latin gap is what every East Asian layout spec asks for and
+        /// people currently type by hand. Punctuation compression is 約物詰め,
+        /// which nothing in the Unity ecosystem has: a full-width bracket is a
+        /// glyph in half a square box, and two of them in a row leave an em of
+        /// white space in the middle of a sentence.
+        /// </summary>
+        private static void ApplyAsianSpacing(string text, in TextLayoutSettings settings,
+            TextLayoutResult result, in Item item, int glyphStart)
+        {
+            if (!settings.CjkLatinSpacing && !settings.PunctuationCompression) return;
+
+            int upem = (int)item.Font.UnitsPerEm;
+            int quarterEm = upem / 4;
+
+            for (int i = glyphStart; i < result.Glyphs.Count; i++)
+            {
+                var glyph = result.Glyphs[i];
+                int cluster = glyph.Cluster;
+                if (cluster < 0 || cluster >= text.Length) continue;
+
+                int extra = 0;
+                char current = text[cluster];
+                char next = cluster + 1 < text.Length ? text[cluster + 1] : '\0';
+                char previous = cluster > 0 ? text[cluster - 1] : '\0';
+
+                if (settings.CjkLatinSpacing && next != '\0' &&
+                    AsianTypography.WantsLatinGap(current, next))
+                {
+                    extra += quarterEm;
+                }
+
+                if (settings.PunctuationCompression && AsianTypography.IsCompressible(current))
+                {
+                    float give = AsianTypography.CompressionFor(previous, current, next,
+                        atLineEdge: false);
+                    extra -= (int)(glyph.XAdvance * give);
+                }
+
+                if (extra == 0) continue;
+                result.Glyphs[i] = new ShapedGlyph(glyph.GlyphId, glyph.Cluster,
+                    glyph.XAdvance + extra, glyph.YAdvance, glyph.XOffset, glyph.YOffset);
+            }
         }
 
         /// <summary>Letter spacing for a run, in the font's design units.</summary>

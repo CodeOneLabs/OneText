@@ -177,12 +177,13 @@ namespace HappyText
 
                 var next = style;
                 int sprite = -1;
+                string josa = null;
                 bool consumed;
                 if (closing)
                     consumed = ApplyClose(name, stack, result, output.Length, ref next);
                 else
                     consumed = ApplyOpen(name, argument, stack, result, output.Length, style,
-                        styleNames, fontNames, spriteNames, ref next, ref sprite);
+                        styleNames, fontNames, spriteNames, ref next, ref sprite, ref josa);
 
                 if (!consumed)
                 {
@@ -192,6 +193,17 @@ namespace HappyText
                 }
 
                 result.HasMarkup = true;
+
+                if (josa != null)
+                {
+                    // Written straight into the output, styled like the text it
+                    // follows: a particle is part of the sentence, not a tag
+                    // that leaves a mark.
+                    output.Append(Unicode.KoreanJosa.Resolve(output.ToString(), josa));
+                    i = after;
+                    continue;
+                }
+
                 if (!next.Equals(spanStyle))
                 {
                     if (output.Length > spanStart)
@@ -320,7 +332,7 @@ namespace HappyText
         private static bool ApplyOpen(string name, string argument, List<Open> stack,
             RichTextResult result, int position, TextStyle current,
             Func<string, int> styleNames, Func<string, int> fontNames, Func<string, int> spriteNames,
-            ref TextStyle style, ref int sprite)
+            ref TextStyle style, ref int sprite, ref string josa)
         {
             var previous = current;
             switch (name)
@@ -408,6 +420,18 @@ namespace HappyText
                         LinkId = argument,
                     });
                     return true; // pushed with its own bookkeeping
+
+                case "josa":
+                {
+                    // Resolved here, at parse time, against the text already
+                    // written — which is what makes it work on a string that
+                    // was interpolated at runtime, with no C# call anywhere.
+                    // A formatter cannot help a string that arrives from a
+                    // localisation table already assembled.
+                    if (!Unicode.KoreanJosa.IsJosa(argument)) return false;
+                    josa = argument;
+                    return true;
+                }
 
                 case "sprite":
                 {

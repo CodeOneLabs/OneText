@@ -181,6 +181,18 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_buffer_guess_segment_properties(IntPtr buffer);
 
+        // --- language (BCP 47) ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_language_from_string(
+            [MarshalAs(UnmanagedType.LPStr)] string str, int length);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_language_to_string(IntPtr language);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_buffer_set_language(IntPtr buffer, IntPtr language);
+
         internal const int HB_DIRECTION_LTR = 4;
         internal const int HB_DIRECTION_RTL = 5;
 

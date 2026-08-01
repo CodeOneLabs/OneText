@@ -486,7 +486,41 @@ gave up. It is the right answer for a fixed-charset game and the wrong one for
 a chat window — which is the same line the benchmarks already draw between us
 and a prebaked atlas.
 
-## M10 — Asian typography
+## M10 — Asian typography — **done**
+
+The milestone that answers the loudest complaints, and the one where the
+ground is firmest: every rule here is published (JLREQ, KLREQ, CLREQ, the
+UAX #14 tailoring section), so the tests are about what the specs say rather
+than about what looked right to whoever wrote the code. The degenerate cases
+come from the bug trackers — the ！！！！ chat message that broke TMP's wrapping
+is a regression test.
+
+All six items are in: locale-aware rendering (BCP 47 through to HarfBuzz for
+`locl`, and keying the fallback stack so Han unification stops being decided by
+the order somebody listed fonts in), kinsoku with four severities, Korean word
+wrap as a per-locale rule rather than a global toggle, punctuation compression,
+the CJK–Latin quarter-em gap, dictionary line breaking, and the josa tag.
+
+Two notes on where the lines were drawn.
+
+**Dictionary data is separable.** `WordList` takes ICU's newline-separated
+format unmodified, so their ~200 KB Thai dictionary drops straight in, and
+`Coverage()` reports what fraction of a sample a list can actually segment —
+because the honest failure of a dictionary breaker is not a crash, it is
+wrapping that is subtly wrong in a language nobody on the team reads. What
+ships built in is a starter list of about ninety common Thai words: enough that
+Thai wraps better than not at all out of the box, and not a substitute for the
+real thing. A project shipping Thai should load ICU's.
+
+**The josa tag resolves at parse time**, which is the whole reason it is a tag
+and not just a formatter. A formatter is a C# call, and a C# call cannot help a
+string that arrived from a localisation table already assembled — which is
+exactly where "{item}을" comes from. Either spelling of a pair is accepted,
+numbers are read aloud (일 ends in ㄹ, 삼 in ㅁ), and the (으)로 exception after
+ㄹ is handled: 서울로, not 서울으로.
+
+The original plan follows.
+
 
 The milestone that answers the loudest complaints from the Korean, Japanese
 and Chinese communities — and the one where we pass both TMP and the

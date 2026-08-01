@@ -21,6 +21,12 @@ namespace HappyText
         /// <summary>Width and height in local units.</summary>
         public Vector2 Size;
 
+        /// <summary>
+        /// Rotation about the tile's centre, in degrees. The emitter rotates
+        /// the four corners; it is not a shear and not a texture rotation.
+        /// </summary>
+        public float Rotation;
+
         /// <summary>Atlas rect and layer this tile samples.</summary>
         public Rect UvRect;
         public int Layer;

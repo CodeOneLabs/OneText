@@ -7,10 +7,12 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M0–M7 done)**. Shaping, SDF rendering, the
-> Unicode algorithms, layout, the label/input-field components, a per-tile
-> atlas with prewarming, and natives for macOS, Windows, Linux, Android and
-> iOS are in. Next up: rich text, styles & emoji. Star/watch to follow along.
+> Status: **early development (M0–M10 done)**. Shaping, SDF rendering, the
+> Unicode algorithms, layout, the uGUI components, a per-tile atlas, natives
+> for every platform but WebGL, rich text with named styles, colour emoji and
+> inline sprites, tag-driven animation, font subsetting, and Asian typography
+> (kinsoku, punctuation compression, Thai dictionary breaking, the josa tag).
+> Next up: the Hub, then IME-correct editing. Star/watch to follow along.
 
 ## Why
 
@@ -52,9 +54,9 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
 | M7 | Platform natives: Windows/Linux/Android/iOS — **done** (WebGL comes later, with the demo) |
-| M8 | Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
-| M9 | Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
-| M10 | Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese), Korean josa tag |
+| M8 | **done** — Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
+| M9 | **done** — Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
+| M10 | **done** — Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese), Korean josa tag |
 | M11 | The Hub: one tooling window — charset folder scan, atlas pie + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint), glyph forensics, in-build diagnostic overlay |
 | M12 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |
 | M13 | WebGL (HarfBuzz to wasm) + playable browser demo |
