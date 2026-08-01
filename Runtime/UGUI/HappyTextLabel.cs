@@ -18,11 +18,12 @@ namespace HappyText.UGUI
     [AddComponentMenu("HappyText/HappyText Label")]
     public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement, IPointerClickHandler
     {
-        [Tooltip("Font file bytes (rename .ttf to .ttf.bytes to import as TextAsset).")]
-        [SerializeField] private TextAsset _fontAsset;
+        [Tooltip("Font asset to render with. Create one from any .ttf/.otf: " +
+                 "right-click the font file, HappyText > Create Font Asset.")]
+        [SerializeField] private HappyFontAsset _font;
 
-        [Tooltip("Fonts consulted, in order, for characters the main font lacks.")]
-        [SerializeField] private List<TextAsset> _fallbackFonts = new List<TextAsset>();
+        [Tooltip("Extra fonts for characters the main font lacks, tried before the project fallbacks.")]
+        [SerializeField] private List<HappyFontAsset> _fallbackFonts = new List<HappyFontAsset>();
 
         [TextArea]
         [SerializeField] private string _text = "مرحبا بالعالم";
@@ -39,13 +40,12 @@ namespace HappyText.UGUI
 
         [SerializeField] private UnityEvent<string> _linkClicked = new UnityEvent<string>();
 
-        private FontData _font;
         private byte[] _fontBytesOverride;
         private byte[][] _fallbackBytesOverride;
         private FontStack _fonts;
+        private readonly List<FontData> _ownedFonts = new List<FontData>();
         private TextLayoutEngine _engine;
         private GlyphAtlas _atlas;
-        private Material _sdfMaterial;
         private readonly List<FontVariation> _variations = new List<FontVariation>();
         private readonly TextLayoutResult _layout = new TextLayoutResult();
         private readonly TextLayoutResult _measure = new TextLayoutResult();
@@ -132,7 +132,7 @@ namespace HappyText.UGUI
         /// <summary>The most recent layout — lines, runs and glyph positions.</summary>
         public TextLayoutResult LayoutResult => _layout;
 
-        /// <summary>Set the main font from raw TTF/OTF bytes (overrides the TextAsset).</summary>
+        /// <summary>Set the main font from raw TTF/OTF bytes (overrides the font asset).</summary>
         public void SetFont(byte[] fontBytes, params byte[][] fallbackBytes)
         {
             _fontBytesOverride = fontBytes;
@@ -150,24 +150,36 @@ namespace HappyText.UGUI
         {
             _variations.Clear();
             if (variations != null) _variations.AddRange(variations);
-            if (_font != null && _font.IsValid) _font.SetVariations(variations);
+            // The instance is picked up from the asset's variant cache, so two
+            // labels at the same weight still share one set of atlas entries.
+            ReleaseFonts();
             SetVerticesDirty();
             SetLayoutDirty();
         }
 
+        /// <summary>The font asset this label renders with.</summary>
+        public HappyFontAsset Font
+        {
+            get => _font;
+            set { _font = value; ReleaseFonts(); SetVerticesDirty(); SetLayoutDirty(); }
+        }
+
         /// <summary>Variation axes the main font exposes (empty for static fonts).</summary>
         public FontAxis[] GetVariationAxes() =>
-            EnsureNativeState() ? _font.GetVariationAxes() : System.Array.Empty<FontAxis>();
+            EnsureNativeState() && _fonts.Primary != null
+                ? _fonts.Primary.GetVariationAxes()
+                : System.Array.Empty<FontAxis>();
 
         protected override void OnDestroy()
         {
             ReleaseFonts();
             _engine?.Dispose();
             _engine = null;
-            _atlas?.Dispose();
-            _atlas = null;
-            if (_sdfMaterial != null)
-                DestroyImmediate(_sdfMaterial);
+            if (_atlas != null)
+            {
+                _atlas = null;
+                SharedGlyphAtlas.Release();
+            }
             base.OnDestroy();
         }
 
@@ -205,47 +217,26 @@ namespace HappyText.UGUI
         {
             _fonts?.Dispose();
             _fonts = null;
-            _font = null;
+            // Only fonts this label loaded from raw bytes are ours to destroy;
+            // asset-owned faces are shared with every other label.
+            foreach (var owned in _ownedFonts) owned.Dispose();
+            _ownedFonts.Clear();
         }
 
         private bool EnsureNativeState()
         {
             if (_fonts == null || _fonts.Primary == null || !_fonts.Primary.IsValid)
-            {
-                byte[] bytes = _fontBytesOverride ?? (_fontAsset != null ? _fontAsset.bytes : null);
-                if (bytes == null) return false;
+                BuildFontStack();
+            if (_fonts?.Primary == null || !_fonts.Primary.IsValid) return false;
 
-                _fonts = new FontStack(ownsFonts: true);
-                _font = FontData.Load(bytes);
-                if (_variations.Count > 0) _font.SetVariations(_variations.ToArray());
-                _fonts.Add(_font);
-
-                if (_fallbackBytesOverride != null)
-                {
-                    foreach (var fallback in _fallbackBytesOverride)
-                        if (fallback != null) _fonts.Add(FontData.Load(fallback));
-                }
-                else
-                {
-                    foreach (var asset in _fallbackFonts)
-                        if (asset != null) _fonts.Add(FontData.Load(asset.bytes));
-                }
-            }
             _engine ??= new TextLayoutEngine();
-            _atlas ??= new GlyphAtlas();
+            _atlas ??= SharedGlyphAtlas.Acquire();
 
-            if (_sdfMaterial == null)
-            {
-                var shader = Shader.Find("HappyText/SDF");
-                if (shader == null)
-                {
-                    Debug.LogError("HappyText/SDF shader not found.");
-                    return false;
-                }
-                _sdfMaterial = new Material(shader) { name = "HappyText SDF (instance)" };
-                material = _sdfMaterial;
-            }
-            _sdfMaterial.SetTexture("_GlyphTex", _atlas.Texture);
+            // One shared material for every label: uGUI batches by material, so
+            // a per-label instance would mean a draw call per label.
+            var shared = SharedGlyphAtlas.Material;
+            if (shared == null) return false;
+            if (material != shared) material = shared;
 
             // Joint strips carry per-vertex data in TEXCOORD1/2, which the
             // canvas strips out unless explicitly enabled.
@@ -257,7 +248,52 @@ namespace HappyText.UGUI
                     AdditionalCanvasShaderChannels.TexCoord2 |
                     AdditionalCanvasShaderChannels.TexCoord3;
             }
-            return _fonts.Primary.IsValid;
+            return true;
+        }
+
+        /// <summary>
+        /// Assembles the fallback chain: this label's font, its own extra
+        /// fonts, then the project-wide fallbacks from
+        /// <see cref="HappyTextSettings"/>.
+        /// </summary>
+        private void BuildFontStack()
+        {
+            ReleaseFonts();
+            _fonts = new FontStack();
+
+            if (_fontBytesOverride != null)
+            {
+                var loaded = FontData.Load(_fontBytesOverride);
+                _ownedFonts.Add(loaded);
+                if (_variations.Count > 0) loaded.SetVariations(_variations.ToArray());
+                _fonts.Add(loaded);
+
+                if (_fallbackBytesOverride != null)
+                {
+                    foreach (var bytes in _fallbackBytesOverride)
+                    {
+                        if (bytes == null) continue;
+                        var fallback = FontData.Load(bytes);
+                        _ownedFonts.Add(fallback);
+                        _fonts.Add(fallback);
+                    }
+                }
+            }
+            else
+            {
+                var settings = HappyTextSettings.Instance;
+                var main = _font != null ? _font : settings != null ? settings.DefaultFont : null;
+                if (main != null) _fonts.Add(main.GetVariant(_variations));
+
+                foreach (var asset in _fallbackFonts)
+                    if (asset != null) _fonts.Add(asset.Font);
+
+                if (settings != null)
+                {
+                    foreach (var asset in settings.FallbackFonts)
+                        if (asset != null) _fonts.Add(asset.Font);
+                }
+            }
         }
 
         private TextLayoutSettings BuildSettings(float maxWidth, float maxHeight) =>

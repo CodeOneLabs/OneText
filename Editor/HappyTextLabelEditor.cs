@@ -14,7 +14,7 @@ namespace HappyText.Editor
     [CanEditMultipleObjects]
     public sealed class HappyTextLabelEditor : GraphicEditor
     {
-        private SerializedProperty _text, _fontAsset, _fallbackFonts, _fontSize;
+        private SerializedProperty _text, _fontAssetProperty, _fallbackFonts, _fontSize;
         private SerializedProperty _alignment, _verticalAlignment, _wrap, _overflow, _lineSpacing;
         private SerializedProperty _parseLinks, _linkClicked;
 
@@ -28,7 +28,7 @@ namespace HappyText.Editor
             base.OnEnable();
             _label = target as HappyTextLabel;
             _text = serializedObject.FindProperty("_text");
-            _fontAsset = serializedObject.FindProperty("_fontAsset");
+            _fontAssetProperty = serializedObject.FindProperty("_font");
             _fallbackFonts = serializedObject.FindProperty("_fallbackFonts");
             _fontSize = serializedObject.FindProperty("_fontSize");
             _alignment = serializedObject.FindProperty("_alignment");
@@ -50,8 +50,24 @@ namespace HappyText.Editor
 
             EditorGUILayout.Space(4f);
             EditorGUILayout.LabelField("Font", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(_fontAsset, new GUIContent("Font (.ttf.bytes)"));
-            EditorGUILayout.PropertyField(_fallbackFonts, new GUIContent("Fallback fonts"), true);
+            EditorGUILayout.PropertyField(_fontAssetProperty, new GUIContent("Font"));
+            if (_fontAssetProperty.objectReferenceValue == null)
+            {
+                var settings = HappyTextSettingsProvider.Find();
+                if (settings != null && settings.DefaultFont != null)
+                {
+                    EditorGUILayout.LabelField(" ", $"Using project default: {settings.DefaultFont.name}",
+                        EditorStyles.miniLabel);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox(
+                        "No font. Right-click a .ttf/.otf in the project and choose " +
+                        "HappyText > Create Font Asset, then assign it here (or set a project " +
+                        "default in Project Settings > HappyText).", MessageType.Warning);
+                }
+            }
+            EditorGUILayout.PropertyField(_fallbackFonts, new GUIContent("Extra fallbacks"), true);
             EditorGUILayout.PropertyField(_fontSize, new GUIContent("Size"));
             DrawVariationAxes();
 

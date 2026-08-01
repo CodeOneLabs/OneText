@@ -37,9 +37,11 @@ Shader "HappyText/SDF"
         Cull Off
         Lighting Off
         ZWrite Off
-        // Overlay-style ZTest for now. [unity_GUIZTestMode] is only set up by
-        // the runtime canvas system and breaks headless/editor camera renders.
-        ZTest Always
+        // The canvas system drives this global: overlay canvases get Always,
+        // world-space canvases get LEqual so text can be occluded correctly.
+        // Code that renders a canvas by hand (editor/headless capture) must set
+        // it itself — see HappyTextProofScene.
+        ZTest [unity_GUIZTestMode]
         Blend SrcAlpha OneMinusSrcAlpha
         ColorMask [_ColorMask]
 

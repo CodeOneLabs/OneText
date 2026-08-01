@@ -14,6 +14,8 @@ namespace HappyText
     public sealed class FontData : IDisposable
     {
         private GCHandle _bytesHandle;
+        // Variant instances borrow the face and blob from the font they came from.
+        private bool _ownsFace;
         internal IntPtr Blob { get; private set; }
         internal IntPtr Face { get; private set; }
         internal IntPtr Font { get; private set; }
@@ -54,8 +56,31 @@ namespace HappyText
             data.Face = HarfBuzzApi.hb_face_create(data.Blob, faceIndex);
             data.Font = HarfBuzzApi.hb_font_create(data.Face);
             data.UnitsPerEm = HarfBuzzApi.hb_face_get_upem(data.Face);
+            data._ownsFace = true;
             data.ReadMetrics();
             return data;
+        }
+
+        /// <summary>
+        /// A second font handle over the same parsed face, with its own
+        /// variation settings. Two labels can render one variable font at
+        /// different weights without fighting over one handle, and the face
+        /// (the expensive part) is parsed only once.
+        /// </summary>
+        public FontData CreateVariant(params FontVariation[] variations)
+        {
+            if (!IsValid) throw new InvalidOperationException("Font is not loaded.");
+
+            var variant = new FontData
+            {
+                Face = Face,
+                Font = HarfBuzzApi.hb_font_create(Face),
+                UnitsPerEm = UnitsPerEm,
+                _ownsFace = false,
+            };
+            variant.ReadMetrics();
+            if (variations is { Length: > 0 }) variant.SetVariations(variations);
+            return variant;
         }
 
         private void ReadMetrics()
@@ -176,9 +201,14 @@ namespace HappyText
         public void Dispose()
         {
             if (Font != IntPtr.Zero) { HarfBuzzApi.hb_font_destroy(Font); Font = IntPtr.Zero; }
-            if (Face != IntPtr.Zero) { HarfBuzzApi.hb_face_destroy(Face); Face = IntPtr.Zero; }
-            if (Blob != IntPtr.Zero) { HarfBuzzApi.hb_blob_destroy(Blob); Blob = IntPtr.Zero; }
-            if (_bytesHandle.IsAllocated) _bytesHandle.Free();
+            if (_ownsFace)
+            {
+                if (Face != IntPtr.Zero) { HarfBuzzApi.hb_face_destroy(Face); }
+                if (Blob != IntPtr.Zero) { HarfBuzzApi.hb_blob_destroy(Blob); }
+                if (_bytesHandle.IsAllocated) _bytesHandle.Free();
+            }
+            Face = IntPtr.Zero;
+            Blob = IntPtr.Zero;
             GC.SuppressFinalize(this);
         }
 

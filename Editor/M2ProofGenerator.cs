@@ -18,10 +18,19 @@ namespace HappyText.Editor
         private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
         private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
 
+        /// <summary>
+        /// Rendering a canvas by hand skips the code that normally sets this
+        /// global, and the SDF shader reads it for its ZTest.
+        /// </summary>
+        private static void PrepareCanvasRendering() =>
+            Shader.SetGlobalFloat("unity_GUIZTestMode",
+                (float)UnityEngine.Rendering.CompareFunction.Always);
+
         public static void Generate()
         {
             string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
+            PrepareCanvasRendering();
 
             DumpAtlas(Path.Combine(outDir, "happytext-m2-atlas.png"));
             RenderLabels(Path.Combine(outDir, "happytext-m2-render.png"));
@@ -121,6 +130,7 @@ namespace HappyText.Editor
         /// <summary>Mixed-direction (BiDi) render: Arabic with embedded digits and Latin.</summary>
         public static void M3Proof()
         {
+            PrepareCanvasRendering();
             string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
             const int W = 1500, H = 560;
 
@@ -156,6 +166,7 @@ namespace HappyText.Editor
         /// <summary>Large-type render for inspecting joint seams up close.</summary>
         public static void SeamProof()
         {
+            PrepareCanvasRendering();
             string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
             const int W = 1500, H = 560;
 
@@ -192,6 +203,7 @@ namespace HappyText.Editor
         /// </summary>
         public static void Diagnose()
         {
+            PrepareCanvasRendering();
             string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
             const int W = 1400, H = 520;
 

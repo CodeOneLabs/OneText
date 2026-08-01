@@ -1,0 +1,148 @@
+using System.Collections.Generic;
+using System.IO;
+using CompressionLevel = System.IO.Compression.CompressionLevel;
+using System.IO.Compression;
+using UnityEngine;
+
+namespace HappyText
+{
+    /// <summary>
+    /// A font in the project: the font file itself, stored (deflate-compressed)
+    /// inside the asset so nothing has to be renamed to <c>.bytes</c> and
+    /// nothing is read from disk at runtime.
+    ///
+    /// The asset owns the parsed face, so every label referencing it shares one
+    /// parse and one set of rasterized glyphs. Variable-font instances are
+    /// cached per axis combination.
+    /// </summary>
+    public sealed class HappyFontAsset : ScriptableObject
+    {
+        [SerializeField, HideInInspector] private byte[] _data;
+        [SerializeField, HideInInspector] private bool _compressed;
+        [SerializeField, HideInInspector] private int _uncompressedLength;
+
+        [SerializeField] private string _familyName;
+        [SerializeField] private string _sourcePath;
+
+        private FontData _font;
+        private Dictionary<string, FontData> _variants;
+
+        /// <summary>Family name read from the font's name table at import time.</summary>
+        public string FamilyName => string.IsNullOrEmpty(_familyName) ? name : _familyName;
+
+        /// <summary>Project path of the font file this asset was created from.</summary>
+        public string SourcePath => _sourcePath;
+
+        /// <summary>Size of the embedded font file in bytes, before compression.</summary>
+        public int FontFileSize => _uncompressedLength;
+
+        /// <summary>Size actually stored in the asset.</summary>
+        public int StoredSize => _data?.Length ?? 0;
+
+        /// <summary>The shared parsed font. Never dispose it — the asset owns it.</summary>
+        public FontData Font
+        {
+            get
+            {
+                if (_font == null || !_font.IsValid)
+                {
+                    var bytes = GetFontBytes();
+                    if (bytes == null || bytes.Length == 0) return null;
+                    _font = FontData.Load(bytes);
+                }
+                return _font;
+            }
+        }
+
+        /// <summary>
+        /// A shared instance of this font with the given variation axes applied.
+        /// Instances are cached, so two labels asking for <c>wght 700</c> get the
+        /// same handle — and therefore the same atlas entries.
+        /// </summary>
+        public FontData GetVariant(IReadOnlyList<FontVariation> variations)
+        {
+            var basis = Font;
+            if (basis == null || variations == null || variations.Count == 0) return basis;
+
+            string key = VariationKey(variations);
+            _variants ??= new Dictionary<string, FontData>();
+            if (_variants.TryGetValue(key, out var cached) && cached.IsValid) return cached;
+
+            var array = new FontVariation[variations.Count];
+            for (int i = 0; i < variations.Count; i++) array[i] = variations[i];
+            var variant = basis.CreateVariant(array);
+            _variants[key] = variant;
+            return variant;
+        }
+
+        private static string VariationKey(IReadOnlyList<FontVariation> variations)
+        {
+            var builder = new System.Text.StringBuilder();
+            foreach (var variation in variations)
+                builder.Append(variation.Tag).Append('=').Append(variation.Value).Append(';');
+            return builder.ToString();
+        }
+
+        /// <summary>The raw font file bytes (decompressed on demand).</summary>
+        public byte[] GetFontBytes()
+        {
+            if (_data == null || _data.Length == 0) return null;
+            if (!_compressed) return _data;
+
+            using var input = new MemoryStream(_data);
+            using var deflate = new DeflateStream(input, CompressionMode.Decompress);
+            var output = new byte[_uncompressedLength];
+            int read = 0;
+            while (read < output.Length)
+            {
+                int chunk = deflate.Read(output, read, output.Length - read);
+                if (chunk <= 0) break;
+                read += chunk;
+            }
+            return output;
+        }
+
+        /// <summary>
+        /// Fills the asset from a font file. Editor-side setup; the data is
+        /// deflate-compressed, which typically halves what ships in the build.
+        /// </summary>
+        public void Initialize(byte[] fontBytes, string familyName, string sourcePath)
+        {
+            _uncompressedLength = fontBytes.Length;
+            _familyName = familyName;
+            _sourcePath = sourcePath;
+
+            using var output = new MemoryStream();
+            using (var deflate = new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true))
+                deflate.Write(fontBytes, 0, fontBytes.Length);
+            var compressed = output.ToArray();
+
+            // Some fonts (already-compressed tables) do not shrink; keep whichever is smaller.
+            if (compressed.Length < fontBytes.Length)
+            {
+                _data = compressed;
+                _compressed = true;
+            }
+            else
+            {
+                _data = fontBytes;
+                _compressed = false;
+            }
+
+            Release();
+        }
+
+        private void OnDisable() => Release();
+
+        private void Release()
+        {
+            if (_variants != null)
+            {
+                foreach (var variant in _variants.Values) variant.Dispose();
+                _variants.Clear();
+            }
+            _font?.Dispose();
+            _font = null;
+        }
+    }
+}

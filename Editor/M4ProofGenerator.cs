@@ -108,6 +108,11 @@ namespace HappyText.Editor
                 _width = width;
                 _height = height;
 
+                // Rendering a canvas by hand skips the code that normally sets
+                // this global, and the SDF shader reads it for its ZTest.
+                Shader.SetGlobalFloat("unity_GUIZTestMode",
+                    (float)UnityEngine.Rendering.CompareFunction.Always);
+
                 var camGo = new GameObject("ProofCamera");
                 _camera = camGo.AddComponent<Camera>();
                 _camera.backgroundColor = new Color(0.12f, 0.12f, 0.14f, 1f);

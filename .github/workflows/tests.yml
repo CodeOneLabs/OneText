@@ -1,0 +1,71 @@
+name: Tests
+
+# Runs the EditMode suite — the Unicode conformance files (UAX #9/#14/#29),
+# shaping, layout, interaction, and the performance budgets in
+# Tests/Editor/PerformanceTests.cs. Those budgets are what catches a
+# throughput regression before it ships.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  editmode:
+    name: EditMode tests (${{ matrix.unityVersion }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        unityVersion:
+          - 2021.3.45f1
+          - 6000.0.77f1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # The package is tested from a throwaway project that references it,
+      # exactly the way a consumer would.
+      - name: Create host project
+        run: |
+          mkdir -p CI/Assets CI/Packages CI/ProjectSettings
+          cat > CI/Packages/manifest.json <<'JSON'
+          {
+            "dependencies": {
+              "com.unity.burst": "1.8.4",
+              "com.unity.collections": "1.4.0",
+              "com.unity.mathematics": "1.2.6",
+              "com.unity.ugui": "1.0.0",
+              "com.happytext.core": "file:../.."
+            },
+            "testables": ["com.happytext.core"]
+          }
+          JSON
+
+      - uses: actions/cache@v4
+        with:
+          path: CI/Library
+          key: Library-${{ matrix.unityVersion }}-${{ hashFiles('**/*.cs') }}
+          restore-keys: Library-${{ matrix.unityVersion }}-
+
+      - uses: game-ci/unity-test-runner@v4
+        id: tests
+        env:
+          # A personal (free) Unity license works; see CONTRIBUTING.md.
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: CI
+          unityVersion: ${{ matrix.unityVersion }}
+          testMode: editmode
+          artifactsPath: test-results
+          checkName: EditMode results (${{ matrix.unityVersion }})
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.unityVersion }}
+          path: test-results
