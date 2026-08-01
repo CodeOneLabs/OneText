@@ -96,6 +96,14 @@ namespace HappyText
         /// </summary>
         public System.Func<int, TextStyle, TextStyle> ResolveNamedStyle;
 
+        /// <summary>
+        /// Width over height of an inline sprite, by index. A sprite occupies a
+        /// character's worth of line and how wide that is depends on its shape,
+        /// so layout has to ask before anything is drawn. Null means sprites
+        /// take a square em.
+        /// </summary>
+        public System.Func<int, float> ResolveSpriteAspect;
+
         public static TextLayoutSettings Default(FontStack fonts, float fontSize) =>
             new TextLayoutSettings
             {

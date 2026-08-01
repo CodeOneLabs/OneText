@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HappyText.Unicode;
+using UnityEngine;
 
 namespace HappyText
 {
@@ -183,9 +184,10 @@ namespace HappyText
                     {
                         var style = styled ? ResolveStyle(settings, i) : TextStyle.Default;
                         float size = styled ? style.ResolveSize(settings.FontSize) : settings.FontSize;
+                        var presentation = PresentationAt(text, i, width, runEnd);
                         var font = styled
-                            ? ResolveFont(settings, style, cp)
-                            : settings.Fonts.Resolve(cp);
+                            ? ResolveFont(settings, style, cp, presentation)
+                            : settings.Fonts.Resolve(cp, false, false, presentation);
                         if (current == null)
                         {
                             current = font;
@@ -219,6 +221,17 @@ namespace HappyText
 
             foreach (var item in _items)
             {
+                if (item.Style.IsSprite)
+                {
+                    // A sprite is not shaped: there is no glyph to shape. It
+                    // gets the advance its picture needs, and the placeholder
+                    // character it stands on never reaches a font — which is
+                    // the point, because the font almost certainly has no glyph
+                    // for U+FFFC and would draw tofu.
+                    _advances[item.Start] = SpriteAdvance(settings, item);
+                    continue;
+                }
+
                 _scratch.Clear();
                 _shaper.Shape(item.Font, text, item.Start, item.End - item.Start,
                     (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
@@ -268,14 +281,34 @@ namespace HappyText
         /// <c>&lt;font&gt;</c> override first, then the stack's own fallback
         /// walk — asked for bold or italic when the style says so.
         /// </summary>
-        private static FontData ResolveFont(in TextLayoutSettings settings, in TextStyle style, int codepoint)
+        private static FontData ResolveFont(in TextLayoutSettings settings, in TextStyle style,
+            int codepoint, FontStack.Presentation presentation)
         {
             if (style.FontOverride >= 0 && settings.ResolveFontOverride != null)
             {
                 var overridden = settings.ResolveFontOverride(style.FontOverride);
                 if (overridden != null && overridden.IsValid) return overridden;
             }
-            return settings.Fonts.Resolve(codepoint, style.Bold, style.Italic);
+            return settings.Fonts.Resolve(codepoint, style.Bold, style.Italic, presentation);
+        }
+
+        /// <summary>
+        /// Reads a variation selector following this character.
+        ///
+        /// U+FE0E and U+FE0F are how Unicode lets a codepoint that has both a
+        /// text and an emoji form say which one is meant — ✔︎ against ✔️, ☺︎
+        /// against ☺️. They are not a rendering hint the font resolves; they
+        /// decide which font in the stack should get the cluster at all, which
+        /// is a decision only the fallback walk can make.
+        /// </summary>
+        private static FontStack.Presentation PresentationAt(string text, int index, int width, int end)
+        {
+            int next = index + width;
+            if (next >= end || next >= text.Length) return FontStack.Presentation.Any;
+            char c = text[next];
+            if (c == '\uFE0E') return FontStack.Presentation.Text;
+            if (c == '\uFE0F') return FontStack.Presentation.Emoji;
+            return FontStack.Presentation.Any;
         }
 
         // ------------------------------------------------------------- wrapping
@@ -446,9 +479,39 @@ namespace HappyText
             return true;
         }
 
+        /// <summary>An inline sprite's advance in render units.</summary>
+        private static float SpriteAdvance(in TextLayoutSettings settings, in Item item)
+        {
+            float aspect = settings.ResolveSpriteAspect?.Invoke(item.Style.Sprite) ?? 1f;
+            return item.FontSize * Mathf.Max(0.01f, aspect);
+        }
+
         private TextRun ShapeRun(string text, in TextLayoutSettings settings, TextLayoutResult result,
             in Item item, int start, int end)
         {
+            if (item.Style.IsSprite)
+            {
+                // One synthetic glyph so the run has something to place, carrying
+                // the advance in font units so every scale downstream still works.
+                int glyphIndex = result.Glyphs.Count;
+                float advance = SpriteAdvance(settings, item);
+                int units = Mathf.RoundToInt(advance / item.FontSize * item.Font.UnitsPerEm);
+                result.Glyphs.Add(new ShapedGlyph(0, start, units, 0, 0, 0));
+                return new TextRun
+                {
+                    Font = item.Font,
+                    GlyphStart = glyphIndex,
+                    GlyphCount = 1,
+                    TextStart = start,
+                    TextLength = end - start,
+                    Width = advance,
+                    Level = item.Level,
+                    FontSize = item.FontSize,
+                    Style = item.Style,
+                    BaselineShift = item.Style.BaselineShiftEm * item.FontSize,
+                };
+            }
+
             int glyphStart = result.Glyphs.Count;
             _shaper.Shape(item.Font, text, start, end - start,
                 (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,

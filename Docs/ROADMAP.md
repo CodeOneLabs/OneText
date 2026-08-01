@@ -277,21 +277,19 @@ iOS xcframework's Xcode integration, which has the most moving parts. CI has
 never run at all, because the repository has no remote yet. Reports welcome;
 that is the point of shipping it.
 
-## M8 — Rich text, sprites, emoji — **mostly done**
+## M8 — Rich text, sprites, emoji — **done**
 
-Done: markup, named styles, the cluster mapping, cluster-aware reveal with
-per-cluster events, the per-glyph vertex hook, and colour glyphs (CBDT
-bitmaps, COLRv0 layers) in a second RGBA array sampled by the same shader and
-the same draw call.
+Markup, named styles, the cluster mapping, cluster-aware reveal with
+per-cluster events, the per-glyph vertex hook, colour glyphs (CBDT bitmaps,
+COLRv0 layers), inline sprites, and VS15/VS16 — all in one RGBA array sampled
+by the same shader and the same material, so a line of dialogue with emoji and
+icons in it is still one draw call.
 
-Still open, and honestly so: **inline `<sprite>` rendering** — the tag parses,
-takes an index and reserves a placeholder so carets and reveal count it, but
-nothing draws it yet; the RGBA atlas it will use is already there.
-**Variation selectors** VS15/VS16, which should decide whether a cluster goes
-to the text font or the emoji one. And **`<style=…>` on an inline run** applies
-size, colour, spacing and weight but not font or axes — a style's font only
-takes effect as a label's base style, because a run's font is chosen during
-itemization from the label's own tables.
+One thing is narrower than the prose above: **`<style=…>` on an inline run**
+applies size, colour, spacing and weight but not font or axes. A run's font is
+chosen during itemization from the label's own tables, so a style's font takes
+effect as a label's *base* style and not mid-line; `<font=…>` covers the
+mid-line case. The M10 localisation payoff wants the base-style path anyway.
 
 Two things the roadmap said that turned out differently. The test face is
 authored rather than vendored: `Tests/Fonts/ColorGlyphs.ttf` is 1.3 KB built

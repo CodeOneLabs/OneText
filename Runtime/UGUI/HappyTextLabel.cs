@@ -29,6 +29,9 @@ namespace HappyText.UGUI
         [Tooltip("Fonts <font=name> may reference, by asset name.")]
         [SerializeField] private List<HappyFontAsset> _namedFonts = new List<HappyFontAsset>();
 
+        [Tooltip("Sprites <sprite=index> draws, in the same atlas and draw call as the text.")]
+        [SerializeField] private HappyTextSpriteSheet _sprites;
+
         [Tooltip("Font asset to render with. Create one from any .ttf/.otf: " +
                  "right-click the font file, HappyText > Create Font Asset.")]
         [SerializeField] private HappyFontAsset _font;
@@ -323,6 +326,19 @@ namespace HappyText.UGUI
             return named != null ? named.Apply(style) : style;
         }
 
+        /// <summary>Sprites <c>&lt;sprite=…&gt;</c> draws.</summary>
+        public HappyTextSpriteSheet Sprites
+        {
+            get => _sprites;
+            set
+            {
+                _sprites = value;
+                InvalidateText();
+            }
+        }
+
+        private float SpriteAspect(int index) => _sprites != null ? _sprites.AspectOf(index) : 1f;
+
         /// <summary>The label's own size, with its base style applied.</summary>
         private float EffectiveFontSize =>
             _style != null && _style.Sets(HappyTextStyle.Fields.Size) ? _style.FontSize : _fontSize;
@@ -551,6 +567,7 @@ namespace HappyText.UGUI
                 BaseDirection = BidiAlgorithm.AutoDirection,
                 ResolveFontOverride = NamedFont,
                 ResolveNamedStyle = ApplyNamedStyle,
+                ResolveSpriteAspect = SpriteAspect,
                 Spans = Spans,
                 Alignments = _markup.HasMarkup && _markup.Alignments.Count > 0
                     ? _markup.Alignments
@@ -747,6 +764,58 @@ namespace HappyText.UGUI
                 pen += glyph.XAdvance;
             }
         }
+
+        /// <summary>
+        /// Draws an inline sprite from the sheet, through the same RGBA atlas
+        /// and the same quad path as colour emoji — so a line of dialogue with
+        /// icons in it is still one draw call.
+        /// </summary>
+        private void EmitSprite(in TextRun run, float runSize, float scale,
+            float penX, float baseline, Color32 runColor, int runIndex)
+        {
+            if (_sprites == null) return;
+
+            int ppem = GlyphAtlas.QuantizePixelsPerEm(runSize);
+            long key = SpriteKey(_sprites, run.Style.Sprite, ppem);
+            var colorAtlas = SharedGlyphAtlas.ColorAtlas;
+
+            ColorGlyphAtlas.ColorLocation location;
+            if (colorAtlas.Contains(key)) location = colorAtlas.GetOrAdd(key, default);
+            else if (_sprites.TryRead(run.Style.Sprite, ppem, out var tile))
+                location = colorAtlas.GetOrAdd(key, tile);
+            else return;
+
+            if (!location.HasPixels) return;
+
+            // A sprite sits on the baseline and rises to the line's em, which
+            // is what lines an icon up with the text beside it.
+            float height = runSize;
+            float width = height * _sprites.AspectOf(run.Style.Sprite);
+            int grapheme = _layout.GraphemeAt(run.TextStart);
+
+            _quads.Add(new TextQuad
+            {
+                Position = new Vector2(penX, baseline),
+                Size = new Vector2(width, height),
+                UvRect = location.UvRect,
+                Layer = location.Layer,
+                Color = runColor,
+                FirstGrapheme = grapheme,
+                LastGrapheme = grapheme,
+                RunIndex = runIndex,
+                Baseline = baseline,
+                Style = run.Style,
+                IsColor = true,
+            });
+        }
+
+        private static long SpriteKey(HappyTextSpriteSheet sheet, int index, int ppem) =>
+            // The top bit keeps sprite keys out of the colour-glyph key space,
+            // which is built from font ids and glyph ids.
+            unchecked((long)0x4000000000000000L
+                | ((long)sheet.GetInstanceID() << 24)
+                | ((long)(index & 0xFFF) << 12)
+                | (uint)ppem);
 
         private bool TryEmitColorGlyph(FontData font, in ShapedGlyph glyph, int ppem,
             float pixelsPerUnit, Color32 runColor, ColorGlyphAtlas colorAtlas,
@@ -1009,6 +1078,15 @@ namespace HappyText.UGUI
 
                 float penX = _blockOrigin.x + run.X;
                 float baseline = _blockOrigin.y - run.Baseline + run.BaselineShift;
+
+                // A sprite run has no glyphs to look up — its one synthetic
+                // glyph is an advance, and the picture comes from the sheet.
+                if (run.Style.IsSprite)
+                {
+                    EmitSprite(run, runSize, scale, penX, baseline, runColor, runIndex);
+                    runIndex++;
+                    continue;
+                }
 
                 // A colour font's glyphs are pictures, not distance fields:
                 // there is nothing to merge and no seam to avoid, so they skip

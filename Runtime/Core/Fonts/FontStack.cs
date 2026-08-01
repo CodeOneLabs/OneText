@@ -27,6 +27,19 @@ namespace HappyText
     /// </summary>
     public sealed class FontStack : IDisposable
     {
+        /// <summary>
+        /// Which form of a dual-purpose character is wanted, from a variation
+        /// selector. U+FE0E asks for the text form, U+FE0F for the emoji one —
+        /// ✔︎ against ✔️ — and the difference is which font in the stack should
+        /// get the cluster, not something one font can resolve.
+        /// </summary>
+        public enum Presentation
+        {
+            Any,
+            Text,
+            Emoji,
+        }
+
         /// <summary>Which face of a family a run wants.</summary>
         [Flags]
         public enum Face
@@ -145,13 +158,38 @@ namespace HappyText
         /// can draw a character in regular is the family that should draw it in
         /// bold, even if its bold face is missing a glyph or two.
         /// </summary>
-        public FontData Resolve(int codepoint, bool bold, bool italic)
+        public FontData Resolve(int codepoint, bool bold, bool italic) =>
+            Resolve(codepoint, bold, italic, Presentation.Any);
+
+        /// <summary>
+        /// Same, honouring a variation selector: the first font that covers the
+        /// character <em>and</em> matches the requested presentation wins, and
+        /// the plain coverage answer is the fallback when none does. Asking for
+        /// the emoji form of a character no colour font has should still draw
+        /// the character.
+        /// </summary>
+        public FontData Resolve(int codepoint, bool bold, bool italic, Presentation presentation)
         {
-            var regular = Resolve(codepoint);
+            var regular = presentation == Presentation.Any
+                ? Resolve(codepoint)
+                : ResolveForPresentation(codepoint, presentation);
             if (!bold && !italic) return regular;
 
             var face = (bold ? Face.Bold : 0) | (italic ? Face.Italic : 0);
             return TryGetStyled(regular, face, out var styled) ? styled : regular;
+        }
+
+        private FontData ResolveForPresentation(int codepoint, Presentation presentation)
+        {
+            bool wantColor = presentation == Presentation.Emoji;
+            foreach (var font in _fonts)
+            {
+                if (!font.HasGlyph(codepoint)) continue;
+                if (ColorGlyphs.IsColorFont(font) == wantColor) return font;
+            }
+            // Nothing in the stack can honour the request; drawing the
+            // character in the wrong presentation beats drawing tofu.
+            return Resolve(codepoint);
         }
 
         /// <summary>

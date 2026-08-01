@@ -361,6 +361,172 @@ namespace HappyText.Tests
             }
         }
 
+        // ------------------------------------------------------- inline sprites
+
+        private static HappyTextSpriteSheet NewSheet(int width, int height, Color color,
+            List<Object> created)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            var pixels = new Color[width * height];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = color;
+            texture.SetPixels(pixels);
+            texture.Apply();
+            created.Add(texture);
+
+            var sprite = Sprite.Create(texture, new Rect(0, 0, width, height), Vector2.zero);
+            sprite.name = "icon";
+            created.Add(sprite);
+
+            var sheet = ScriptableObject.CreateInstance<HappyTextSpriteSheet>();
+            var list = (List<Sprite>)typeof(HappyTextSpriteSheet)
+                .GetField("_sprites", System.Reflection.BindingFlags.NonPublic |
+                                      System.Reflection.BindingFlags.Instance)
+                .GetValue(sheet);
+            list.Add(sprite);
+            created.Add(sheet);
+            return sheet;
+        }
+
+        [Test]
+        public void Sprite_TakesItsOwnWidthInTheLine()
+        {
+            var created = new List<Object>();
+            try
+            {
+                // A wide icon must take a wide slot. Reserving a square em for
+                // every sprite is the shortcut that makes 2:1 icons overlap the
+                // text after them.
+                var wide = NewSheet(64, 32, Color.red, created);
+                var square = NewSheet(32, 32, Color.red, created);
+
+                using var font = LoadFont(LatinFontPath);
+                using var fonts = FontStack.Single(font);
+                using var engine = new TextLayoutEngine();
+
+                float Measure(HappyTextSpriteSheet sheet)
+                {
+                    var markup = new RichTextResult();
+                    RichTextParser.Parse("a<sprite=0>b", markup);
+                    var settings = TextLayoutSettings.Default(fonts, 32f);
+                    settings.Wrap = TextWrap.NoWrap;
+                    settings.Spans = markup.Spans;
+                    settings.ResolveSpriteAspect = sheet.AspectOf;
+                    var result = new TextLayoutResult();
+                    engine.Layout(markup.Text, settings, result);
+                    return result.Width;
+                }
+
+                float squareWidth = Measure(square);
+                float wideWidth = Measure(wide);
+                Assert.AreEqual(32f, wideWidth - squareWidth, 0.5f,
+                    "a 2:1 sprite must take one em more room than a 1:1 one");
+            }
+            finally
+            {
+                foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
+        public void Sprite_IsDrawnFromTheColourAtlas_NotAsTofu()
+        {
+            var created = new List<Object>();
+            var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
+            var go = new GameObject("Label",
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+            go.transform.SetParent(canvas.transform, false);
+            try
+            {
+                var sheet = NewSheet(32, 32, Color.green, created);
+                var label = go.GetComponent<HappyTextLabel>();
+                label.rectTransform.sizeDelta = new Vector2(600f, 120f);
+                label.SetFont(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
+                label.FontSize = 32f;
+                label.Sprites = sheet;
+                label.Text = "a<sprite=0>b";
+                label.SetAllDirty();
+                label.Rebuild(CanvasUpdate.PreRender);
+
+                int colorQuads = 0, textQuads = 0;
+                foreach (var quad in label.Quads)
+                {
+                    if (quad.IsColor) colorQuads++;
+                    else textQuads++;
+                }
+                Assert.AreEqual(1, colorQuads, "the sprite was not drawn from the colour atlas");
+                Assert.AreEqual(2, textQuads, "the letters around the sprite went missing");
+
+                // The placeholder must never reach the font: U+FFFC has no
+                // glyph in a text face and would come out as tofu.
+                Assert.AreEqual(3, label.LayoutResult.Glyphs.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(canvas);
+                foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        // ------------------------------------------------- variation selectors
+
+        [Test]
+        public void VariationSelectors_ChooseTheFontInTheStack()
+        {
+            // U+FE0E asks for the text form of a dual-purpose character and
+            // U+FE0F for the emoji one. That is a choice between fonts, not
+            // something one font can resolve, so it belongs to the fallback
+            // walk. 'A' exists in both test faces, which is what makes it a
+            // stand-in for a character with two presentations.
+            using var text = LoadFont(LatinFontPath);
+            using var color = LoadFont(ColorFontPath);
+
+            using var stack = new FontStack();
+            stack.Add(text);
+            stack.Add(color);
+
+            Assert.AreSame(text, stack.Resolve('A', false, false, FontStack.Presentation.Text),
+                "the text presentation must pick the text font");
+            Assert.AreSame(color, stack.Resolve('A', false, false, FontStack.Presentation.Emoji),
+                "the emoji presentation must pick the colour font, even though the text font " +
+                "covers the character and comes first");
+            Assert.AreSame(text, stack.Resolve('A', false, false, FontStack.Presentation.Any),
+                "with no selector, plain coverage order decides");
+        }
+
+        [Test]
+        public void VariationSelector_IsHonouredThroughLayout()
+        {
+            using var text = LoadFont(LatinFontPath);
+            using var color = LoadFont(ColorFontPath);
+            using var stack = new FontStack();
+            stack.Add(text);
+            stack.Add(color);
+            using var engine = new TextLayoutEngine();
+
+            var settings = TextLayoutSettings.Default(stack, 32f);
+            settings.Wrap = TextWrap.NoWrap;
+
+            var plain = new TextLayoutResult();
+            engine.Layout("A", settings, plain);
+            Assert.AreSame(text, plain.Runs[0].Font);
+
+            var emoji = new TextLayoutResult();
+            engine.Layout("A\uFE0F", settings, emoji);
+            Assert.AreSame(color, emoji.Runs[0].Font,
+                "U+FE0F did not steer the character to the colour font");
+        }
+
+        [Test]
+        public void VariationSelector_FallsBackWhenNoFontCanHonourIt()
+        {
+            // Asking for the emoji form of a character no colour font has must
+            // still draw the character.
+            using var text = LoadFont(LatinFontPath);
+            using var stack = FontStack.Single(text);
+            Assert.AreSame(text, stack.Resolve('A', false, false, FontStack.Presentation.Emoji));
+        }
+
         [Test]
         public void MulticodepointSequence_ShapesToOneGlyph_AndOneCluster()
         {
