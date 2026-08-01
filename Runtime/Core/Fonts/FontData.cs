@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using HappyText.Native;
+using UnityEngine;
 
 namespace HappyText
 {
@@ -36,6 +38,41 @@ namespace HappyText
             data.Font = HarfBuzzApi.hb_font_create(data.Face);
             data.UnitsPerEm = HarfBuzzApi.hb_face_get_upem(data.Face);
             return data;
+        }
+
+        private Dictionary<uint, (Vector2 min, Vector2 max, bool hasInk)> _inkBounds;
+        private static readonly GlyphOutline s_boundsScratch = new GlyphOutline();
+
+        /// <summary>
+        /// Ink bounding box of a glyph in font units (cached). Returns false
+        /// for glyphs without contours (spaces, controls).
+        /// </summary>
+        public bool TryGetInkBounds(uint glyphId, out Vector2 min, out Vector2 max)
+        {
+            _inkBounds ??= new Dictionary<uint, (Vector2, Vector2, bool)>();
+            if (!_inkBounds.TryGetValue(glyphId, out var cached))
+            {
+                s_boundsScratch.Clear();
+                OutlineExtractor.Extract(this, glyphId, s_boundsScratch);
+                var lo = new Vector2(float.MaxValue, float.MaxValue);
+                var hi = new Vector2(float.MinValue, float.MinValue);
+                bool hasInk = false;
+                foreach (var contour in s_boundsScratch.Contours)
+                {
+                    if (contour.Count < 2) continue;
+                    hasInk = true;
+                    foreach (var p in contour)
+                    {
+                        lo = Vector2.Min(lo, p);
+                        hi = Vector2.Max(hi, p);
+                    }
+                }
+                cached = (lo, hi, hasInk);
+                _inkBounds[glyphId] = cached;
+            }
+            min = cached.min;
+            max = cached.max;
+            return cached.hasInk;
         }
 
         public void Dispose()

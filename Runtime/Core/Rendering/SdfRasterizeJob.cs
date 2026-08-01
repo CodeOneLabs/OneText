@@ -16,6 +16,7 @@ namespace HappyText
     {
         [ReadOnly] public NativeArray<float2> Points;
         [ReadOnly] public NativeArray<int2> ContourRanges; // x = start index, y = point count
+        [ReadOnly] public NativeArray<int> ContourGroups;  // source glyph per contour, ascending
 
         public int Width;
         public float2 OriginUnits;   // glyph-space position of texel (0,0)'s corner
@@ -30,11 +31,27 @@ namespace HappyText
             int py = index / Width;
             float2 p = OriginUnits + new float2(px + 0.5f, py + 0.5f) * UnitsPerPixel;
 
+            // Signed distance is computed PER GROUP (source glyph) and the
+            // groups are unioned at field level (min in outside-positive
+            // convention). Measuring distance against all contours at once
+            // would let edges buried inside another glyph's ink carve shallow
+            // valleys into the union — the seam artifact this job exists to
+            // prevent. Contours arrive sorted by group, so one pass suffices.
+            float best = float.MaxValue;
             float minSq = float.MaxValue;
             int winding = 0;
+            int currentGroup = ContourGroups.Length > 0 ? ContourGroups[0] : 0;
 
             for (int c = 0; c < ContourRanges.Length; c++)
             {
+                if (ContourGroups[c] != currentGroup)
+                {
+                    best = math.min(best, FoldGroup(minSq, winding));
+                    minSq = float.MaxValue;
+                    winding = 0;
+                    currentGroup = ContourGroups[c];
+                }
+
                 int start = ContourRanges[c].x;
                 int count = ContourRanges[c].y;
                 for (int i = 0; i < count - 1; i++)
@@ -59,12 +76,17 @@ namespace HappyText
                     }
                 }
             }
+            best = math.min(best, FoldGroup(minSq, winding));
 
-            float sdPixels = math.sqrt(minSq) / UnitsPerPixel;
-            if (winding != 0) sdPixels = -sdPixels;
-
+            float sdPixels = best / UnitsPerPixel;
             float v = math.saturate(0.5f - sdPixels / (2f * SpreadPixels));
             Output[index] = (byte)math.round(v * 255f);
+        }
+
+        private static float FoldGroup(float minSq, int winding)
+        {
+            float sd = math.sqrt(minSq);
+            return winding != 0 ? -sd : sd;
         }
     }
 }

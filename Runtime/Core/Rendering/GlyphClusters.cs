@@ -1,0 +1,144 @@
+using System.Collections.Generic;
+
+namespace HappyText
+{
+    /// <summary>A glyph positioned within a cluster, font units relative to the cluster pen.</summary>
+    public readonly struct PositionedGlyph
+    {
+        public readonly uint GlyphId;
+        public readonly int X, Y;
+
+        public PositionedGlyph(uint glyphId, int x, int y)
+        {
+            GlyphId = glyphId;
+            X = x;
+            Y = y;
+        }
+    }
+
+    /// <summary>
+    /// Splits a shaped run into clusters of ink-overlapping glyphs. Each
+    /// cluster is rasterized as ONE merged SDF, so joints between connected
+    /// glyphs (Arabic joins, positioned marks) live in the field's interior
+    /// — there is no per-glyph boundary left to seam.
+    ///
+    /// Membership is decided by interval union over the glyphs' ink extents,
+    /// NOT by list adjacency: zero-advance marks positioned over a later
+    /// base make ink ranges non-monotonic in list order, and adjacency-based
+    /// grouping would cut a connected sequence exactly at those marks.
+    /// </summary>
+    public static class GlyphClusters
+    {
+        public struct Cluster
+        {
+            /// <summary>Range into the positioned-glyph list.</summary>
+            public int Start, Count;
+
+            /// <summary>Pen position the cluster's offsets are relative to, font units from run start.</summary>
+            public int PenX;
+
+            /// <summary>Content hash for atlas caching (glyph ids + offsets).</summary>
+            public long Hash;
+        }
+
+        private struct InkSpan
+        {
+            public int GlyphIndex;
+            public int Pen;
+            public float Min, Max;
+        }
+
+        [System.ThreadStatic] private static List<InkSpan> t_spans;
+
+        /// <summary>
+        /// Groups a run's glyphs into ink-overlap clusters. Fills
+        /// <paramref name="positioned"/> with cluster-relative glyph
+        /// placements and <paramref name="clusters"/> with ranges into it.
+        /// <paramref name="maxWidthUnits"/> bounds a cluster's ink width so
+        /// its tile fits the atlas.
+        /// </summary>
+        public static void Split(FontData font, List<ShapedGlyph> glyphs,
+            List<Cluster> clusters, List<PositionedGlyph> positioned, float maxWidthUnits)
+        {
+            clusters.Clear();
+            positioned.Clear();
+
+            var spans = t_spans ??= new List<InkSpan>();
+            spans.Clear();
+            int pen = 0;
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                var g = glyphs[i];
+                if (font.TryGetInkBounds(g.GlyphId, out var lo, out var hi))
+                {
+                    spans.Add(new InkSpan
+                    {
+                        GlyphIndex = i,
+                        Pen = pen,
+                        Min = pen + g.XOffset + lo.x,
+                        Max = pen + g.XOffset + hi.x,
+                    });
+                }
+                pen += g.XAdvance;
+            }
+            if (spans.Count == 0) return;
+
+            // Interval union: sort by ink start, then merge while overlapping
+            // (or nearly touching) and under the width cap.
+            spans.Sort((a, b) => a.Min.CompareTo(b.Min));
+
+            int groupStart = 0;
+            float groupMin = spans[0].Min, groupMax = spans[0].Max;
+            for (int s = 1; s <= spans.Count; s++)
+            {
+                bool close = s == spans.Count
+                    || spans[s].Min > groupMax + 1f
+                    || spans[s].Max - groupMin > maxWidthUnits;
+                if (close)
+                {
+                    clusters.Add(Emit(glyphs, spans, groupStart, s, positioned));
+                    if (s == spans.Count) break;
+                    groupStart = s;
+                    groupMin = spans[s].Min;
+                    groupMax = spans[s].Max;
+                }
+                else if (spans[s].Max > groupMax)
+                {
+                    groupMax = spans[s].Max;
+                }
+            }
+        }
+
+        private static Cluster Emit(List<ShapedGlyph> glyphs, List<InkSpan> spans,
+            int start, int end, List<PositionedGlyph> positioned)
+        {
+            // Anchor offsets to the group's smallest glyph index so identical
+            // content re-hashes identically wherever it appears in the run.
+            int anchor = start;
+            for (int s = start + 1; s < end; s++)
+                if (spans[s].GlyphIndex < spans[anchor].GlyphIndex)
+                    anchor = s;
+            int penBase = spans[anchor].Pen;
+
+            int outStart = positioned.Count;
+            ulong hash = 14695981039346656037UL;
+            for (int s = start; s < end; s++)
+            {
+                var g = glyphs[spans[s].GlyphIndex];
+                int x = spans[s].Pen - penBase + g.XOffset;
+                positioned.Add(new PositionedGlyph(g.GlyphId, x, g.YOffset));
+                hash = (hash ^ g.GlyphId) * 1099511628211UL;
+                hash = (hash ^ (uint)x) * 1099511628211UL;
+                hash = (hash ^ (uint)g.YOffset) * 1099511628211UL;
+            }
+
+            return new Cluster
+            {
+                Start = outStart,
+                Count = end - start,
+                PenX = penBase,
+                Hash = (long)(hash | 0x8000000000000000UL),
+            };
+        }
+    }
+}

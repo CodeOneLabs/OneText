@@ -25,20 +25,32 @@ namespace HappyText.Tests
         public void Rasterizer_ProducesFullDistanceRange()
         {
             using var font = LoadFont(ArabicFontPath);
-            var raster = GlyphRasterizer.Rasterize(font, FirstGlyph(font, "ب"), GlyphAtlas.TileSize);
+            float ppu = 64f / font.UnitsPerEm;
+            var raster = GlyphRasterizer.Rasterize(font, FirstGlyph(font, "ب"), ppu);
 
             Assert.IsFalse(raster.IsEmpty);
-            Assert.AreEqual(GlyphAtlas.TileSize * GlyphAtlas.TileSize, raster.Pixels.Length);
+            Assert.AreEqual(raster.Width * raster.Height, raster.Pixels.Length);
             // A healthy SDF must reach well inside (bright) and well outside (dark).
             Assert.GreaterOrEqual(raster.Pixels.Max(), 200, "no deep-inside texels — sign/winding broken?");
             Assert.LessOrEqual(raster.Pixels.Min(), 55, "no outside texels — bbox mapping broken?");
         }
 
         [Test]
+        public void Rasterizer_UniformDensity_MatchesRequestedScale()
+        {
+            using var font = LoadFont(LatinFontPath);
+            float ppu = 96f / font.UnitsPerEm;
+            var raster = GlyphRasterizer.Rasterize(font, FirstGlyph(font, "H"), ppu);
+            Assert.IsFalse(raster.IsEmpty);
+            Assert.AreEqual(1f / ppu, raster.UnitsPerPixel, 1e-3f,
+                "density must be exactly what the caller requested — uniform across glyphs");
+        }
+
+        [Test]
         public void Rasterizer_EmptyGlyph_ReportsEmpty()
         {
             using var font = LoadFont(LatinFontPath);
-            var raster = GlyphRasterizer.Rasterize(font, FirstGlyph(font, " "), GlyphAtlas.TileSize);
+            var raster = GlyphRasterizer.Rasterize(font, FirstGlyph(font, " "), 64f / font.UnitsPerEm);
             Assert.IsTrue(raster.IsEmpty);
         }
 
@@ -49,8 +61,8 @@ namespace HappyText.Tests
             using var atlas = new GlyphAtlas();
             uint gid = FirstGlyph(font, "A");
 
-            var first = atlas.GetOrAdd(font, gid);
-            var second = atlas.GetOrAdd(font, gid);
+            var first = atlas.GetOrAdd(font, gid, 64f);
+            var second = atlas.GetOrAdd(font, gid, 64f);
 
             Assert.IsTrue(first.HasPixels);
             Assert.AreEqual(first.UvRect, second.UvRect, "cache miss on identical glyph");
@@ -64,9 +76,22 @@ namespace HappyText.Tests
             using var font = LoadFont(LatinFontPath);
             using var atlas = new GlyphAtlas();
 
-            var a = atlas.GetOrAdd(font, FirstGlyph(font, "A"));
-            var b = atlas.GetOrAdd(font, FirstGlyph(font, "B"));
+            var a = atlas.GetOrAdd(font, FirstGlyph(font, "A"), 64f);
+            var b = atlas.GetOrAdd(font, FirstGlyph(font, "B"), 64f);
             Assert.AreNotEqual(a.UvRect.position, b.UvRect.position);
+        }
+
+        [Test]
+        public void Atlas_SizeBuckets_AreSeparateEntries()
+        {
+            using var font = LoadFont(LatinFontPath);
+            using var atlas = new GlyphAtlas();
+            uint gid = FirstGlyph(font, "A");
+
+            var small = atlas.GetOrAdd(font, gid, 32f);
+            var large = atlas.GetOrAdd(font, gid, 200f);
+            Assert.Greater(large.UvRect.width, small.UvRect.width,
+                "higher ppem bucket must produce a larger tile");
         }
     }
 }

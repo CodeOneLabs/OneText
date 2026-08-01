@@ -53,21 +53,22 @@ Shader "HappyText/SDF"
 
             UNITY_DECLARE_TEX2DARRAY(_GlyphTex);
 
-            // Joint strips: where two glyph quads overlap (connected scripts
-            // like Arabic), the mesh emits one strip sampling BOTH glyph
-            // tiles. Merging must happen in COVERAGE space as a clamped sum:
-            // at an exact ink abutment both SDFs read 0.5, so max(dA,dB)
-            // leaves a 50%-alpha ridge, and sequential alpha blending leaves
-            // 75%. Abutting AA coverages are complementary (0.5 + 0.5 = 1),
-            // so saturate(aA + aB) closes the joint exactly. Regular quads
-            // set bWeight = 0 so their single sample isn't double-counted.
+            // Sweep-line slices: the mesh cuts each text line at every glyph
+            // quad boundary, and each slice samples EVERY glyph covering it
+            // (up to three: e.g. base + mark + neighbor). Coverages are
+            // antialiased per glyph and merged as a clamped sum — abutting
+            // AA coverages are complementary (0.5 + 0.5 = 1), so joints of
+            // connected scripts close exactly, and no pixel is ever drawn
+            // twice regardless of overlap topology. An unused sample slot is
+            // marked by a negative layer index.
             struct appdata
             {
                 float4 vertex : POSITION;
                 float4 color : COLOR;
-                float4 uvA : TEXCOORD0; // xy = tile uv A, z = layer A, w = A's valid v-min
-                float4 uvB : TEXCOORD1; // xy = tile uv B, z = layer B, w = B's valid v-min
-                float4 valid : TEXCOORD2; // x = A's valid v-max, y = B's v-max, z = B weight
+                float4 uvA : TEXCOORD0; // xy = tile uv, z = layer (<0 = unused), w = tile v-min
+                float4 uvB : TEXCOORD1;
+                float4 uvC : TEXCOORD3;
+                float4 vmax : TEXCOORD2; // xyz = tile v-max for A/B/C
             };
 
             struct v2f
@@ -76,7 +77,8 @@ Shader "HappyText/SDF"
                 fixed4 color : COLOR;
                 float4 uvA : TEXCOORD0;
                 float4 uvB : TEXCOORD1;
-                float3 valid : TEXCOORD2;
+                float4 uvC : TEXCOORD3;
+                float3 vmax : TEXCOORD2;
             };
 
             v2f vert(appdata v)
@@ -86,26 +88,29 @@ Shader "HappyText/SDF"
                 o.color = v.color;
                 o.uvA = v.uvA;
                 o.uvB = v.uvB;
-                o.valid = v.valid.xyz;
+                o.uvC = v.uvC;
+                o.vmax = v.vmax.xyz;
                 return o;
             }
 
-            float Coverage(float3 uvLayer)
+            float Coverage(float4 uv, float vmax)
             {
-                float d = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, uvLayer).r;
+                // Clamping v into the tile keeps extrapolated slice uvs from
+                // reading neighboring tiles; the padding ring the clamp lands
+                // on is guaranteed "far outside" (0).
+                float3 s = float3(uv.x, clamp(uv.y, uv.w, vmax), abs(uv.z));
+                float d = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, s).r;
                 float w = max(fwidth(d), 1e-4);
-                return smoothstep(0.5 - w, 0.5 + w, d);
+                return step(0, uv.z) * smoothstep(0.5 - w, 0.5 + w, d);
             }
 
             fixed4 frag(v2f i) : SV_Target
             {
-                // Clamping v to the tile's own range keeps extrapolated strip
-                // uvs from reading neighboring tiles; the padding ring the
-                // clamp lands on is guaranteed "far outside" (0).
-                float aA = Coverage(float3(i.uvA.x, clamp(i.uvA.y, i.uvA.w, i.valid.x), i.uvA.z));
-                float aB = Coverage(float3(i.uvB.x, clamp(i.uvB.y, i.uvB.w, i.valid.y), i.uvB.z));
+                float a = Coverage(i.uvA, i.vmax.x)
+                        + Coverage(i.uvB, i.vmax.y)
+                        + Coverage(i.uvC, i.vmax.z);
                 fixed4 c = i.color;
-                c.a *= saturate(aA + i.valid.z * aB);
+                c.a *= saturate(a);
                 return c;
             }
             ENDCG
