@@ -198,10 +198,10 @@ namespace HappyText.UGUI
         {
             if (x1 <= x0) return;
             int start = vh.currentVertCount;
-            AddVert(vh, q, q, x0, q.YMin, c);
-            AddVert(vh, q, q, x0, q.YMax, c);
-            AddVert(vh, q, q, x1, q.YMax, c);
-            AddVert(vh, q, q, x1, q.YMin, c);
+            AddVert(vh, q, q, x0, q.YMin, c, 0f);
+            AddVert(vh, q, q, x0, q.YMax, c, 0f);
+            AddVert(vh, q, q, x1, q.YMax, c, 0f);
+            AddVert(vh, q, q, x1, q.YMin, c, 0f);
             vh.AddTriangle(start, start + 1, start + 2);
             vh.AddTriangle(start, start + 2, start + 3);
         }
@@ -211,21 +211,22 @@ namespace HappyText.UGUI
             float y0 = Mathf.Min(a.YMin, b.YMin);
             float y1 = Mathf.Max(a.YMax, b.YMax);
             int start = vh.currentVertCount;
-            AddVert(vh, a, b, x0, y0, c);
-            AddVert(vh, a, b, x0, y1, c);
-            AddVert(vh, a, b, x1, y1, c);
-            AddVert(vh, a, b, x1, y0, c);
+            AddVert(vh, a, b, x0, y0, c, 1f);
+            AddVert(vh, a, b, x0, y1, c, 1f);
+            AddVert(vh, a, b, x1, y1, c, 1f);
+            AddVert(vh, a, b, x1, y0, c, 1f);
             vh.AddTriangle(start, start + 1, start + 2);
             vh.AddTriangle(start, start + 2, start + 3);
         }
 
-        private static void AddVert(VertexHelper vh, in QuadInfo a, in QuadInfo b, float x, float y, Color32 c)
+        private static void AddVert(VertexHelper vh, in QuadInfo a, in QuadInfo b,
+            float x, float y, Color32 c, float bWeight)
         {
             // v is linearly extrapolated outside each quad's own y-range; the
-            // shader zeroes contributions outside [uv.w, valid vmax].
+            // shader clamps it back into [uv.w, valid v-max] (padding ring).
             var uvA = new Vector4(a.U(x), a.V(y), a.Layer, a.Uv.yMin);
             var uvB = new Vector4(b.U(x), b.V(y), b.Layer, b.Uv.yMin);
-            var valid = new Vector4(a.Uv.yMax, b.Uv.yMax, 0f, 0f);
+            var valid = new Vector4(a.Uv.yMax, b.Uv.yMax, bWeight, 0f);
             vh.AddVert(new Vector3(x, y), c, uvA, uvB, valid, Vector4.zero, s_Normal, s_Tangent);
         }
     }

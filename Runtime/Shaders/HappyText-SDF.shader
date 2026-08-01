@@ -54,18 +54,20 @@ Shader "HappyText/SDF"
             UNITY_DECLARE_TEX2DARRAY(_GlyphTex);
 
             // Joint strips: where two glyph quads overlap (connected scripts
-            // like Arabic), the mesh emits one strip that samples BOTH glyph
-            // tiles and merges at the distance level (max) before a single
-            // antialiasing step. Blending two half-covered edges would leave
-            // a seam (1-(1-0.5)^2 = 0.75 coverage); max-of-distances doesn't.
-            // Regular quads carry identical A/B data, so one shader serves both.
+            // like Arabic), the mesh emits one strip sampling BOTH glyph
+            // tiles. Merging must happen in COVERAGE space as a clamped sum:
+            // at an exact ink abutment both SDFs read 0.5, so max(dA,dB)
+            // leaves a 50%-alpha ridge, and sequential alpha blending leaves
+            // 75%. Abutting AA coverages are complementary (0.5 + 0.5 = 1),
+            // so saturate(aA + aB) closes the joint exactly. Regular quads
+            // set bWeight = 0 so their single sample isn't double-counted.
             struct appdata
             {
                 float4 vertex : POSITION;
                 float4 color : COLOR;
                 float4 uvA : TEXCOORD0; // xy = tile uv A, z = layer A, w = A's valid v-min
                 float4 uvB : TEXCOORD1; // xy = tile uv B, z = layer B, w = B's valid v-min
-                float4 valid : TEXCOORD2; // x = A's valid v-max, y = B's valid v-max
+                float4 valid : TEXCOORD2; // x = A's valid v-max, y = B's v-max, z = B weight
             };
 
             struct v2f
@@ -74,7 +76,7 @@ Shader "HappyText/SDF"
                 fixed4 color : COLOR;
                 float4 uvA : TEXCOORD0;
                 float4 uvB : TEXCOORD1;
-                float2 vmax : TEXCOORD2;
+                float3 valid : TEXCOORD2;
             };
 
             v2f vert(appdata v)
@@ -84,24 +86,26 @@ Shader "HappyText/SDF"
                 o.color = v.color;
                 o.uvA = v.uvA;
                 o.uvB = v.uvB;
-                o.vmax = v.valid.xy;
+                o.valid = v.valid.xyz;
                 return o;
+            }
+
+            float Coverage(float3 uvLayer)
+            {
+                float d = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, uvLayer).r;
+                float w = max(fwidth(d), 1e-4);
+                return smoothstep(0.5 - w, 0.5 + w, d);
             }
 
             fixed4 frag(v2f i) : SV_Target
             {
-                // Outside a tile's own v-range the extrapolated uv would read
-                // a neighboring tile; gate that contribution to zero instead.
-                float inA = step(i.uvA.w, i.uvA.y) * step(i.uvA.y, i.vmax.x);
-                float inB = step(i.uvB.w, i.uvB.y) * step(i.uvB.y, i.vmax.y);
-                float dA = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, i.uvA.xyz).r * inA;
-                float dB = UNITY_SAMPLE_TEX2DARRAY(_GlyphTex, i.uvB.xyz).r * inB;
-                float d = max(dA, dB);
-
-                float w = max(fwidth(d), 1e-4);
-                float coverage = smoothstep(0.5 - w, 0.5 + w, d);
+                // Clamping v to the tile's own range keeps extrapolated strip
+                // uvs from reading neighboring tiles; the padding ring the
+                // clamp lands on is guaranteed "far outside" (0).
+                float aA = Coverage(float3(i.uvA.x, clamp(i.uvA.y, i.uvA.w, i.valid.x), i.uvA.z));
+                float aB = Coverage(float3(i.uvB.x, clamp(i.uvB.y, i.uvB.w, i.valid.y), i.uvB.z));
                 fixed4 c = i.color;
-                c.a *= coverage;
+                c.a *= saturate(aA + i.valid.z * aB);
                 return c;
             }
             ENDCG

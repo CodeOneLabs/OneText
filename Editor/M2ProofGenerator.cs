@@ -171,7 +171,8 @@ namespace HappyText.Editor
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.worldCamera = cam;
 
-            CreateLabel(canvasGo.transform, ArabicFont, "ورحمة الله", 250f, 0f);
+            CreateLabel(canvasGo.transform, ArabicFont, "ورحمة الله", 250f, 90f);
+            CreateLabel(canvasGo.transform, ArabicFont, "يظهر بشكل ورحمة", 84f, -140f);
 
             Canvas.ForceUpdateCanvases();
             cam.Render();
