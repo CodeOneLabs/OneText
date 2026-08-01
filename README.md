@@ -7,9 +7,9 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M4 — layout)**. Shaping, SDF rendering, the
-> Unicode algorithms and the layout engine are in; the uGUI component is
-> usable but not yet polished. Star/watch to follow along.
+> Status: **early development (M5 — uGUI components)**. Shaping, SDF
+> rendering, the Unicode algorithms, layout and the label/input-field
+> components are in. Rich text and emoji are next. Star/watch to follow along.
 
 ## Why
 
@@ -43,7 +43,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M2 | SDF atlas pipeline (Burst rasterizer, Texture2DArray, LRU) — **done** |
 | M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) — **done**, validated against the full UCD conformance suites |
 | M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
-| M5 | uGUI component polish: input field, links/click events, inspector UX |
+| M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
 | M6 | Rich text markup, style system, emoji |
 
 ## Requirements

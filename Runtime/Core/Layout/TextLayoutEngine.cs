@@ -44,6 +44,7 @@ namespace HappyText
             result.Clear();
             var primary = settings.Fonts?.Primary;
             if (primary == null || settings.FontSize <= 0f) return;
+            result.FontSize = settings.FontSize;
 
             int n = text?.Length ?? 0;
             if (n == 0)

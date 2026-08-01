@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using HappyText.Unicode;
 using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace HappyText.UGUI
@@ -10,10 +12,11 @@ namespace HappyText.UGUI
     /// alignment, mixed direction, font fallback) on top of the seam-free
     /// cluster rasterizer. Implements <see cref="ILayoutElement"/>, so layout
     /// groups and <c>ContentSizeFitter</c> work the way they do for any other
-    /// graphic.
+    /// graphic, and exposes hit-testing so carets, selections and clickable
+    /// <c>&lt;link=id&gt;</c> ranges all line up with what is drawn.
     /// </summary>
     [AddComponentMenu("HappyText/HappyText Label")]
-    public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement
+    public sealed class HappyTextLabel : MaskableGraphic, ILayoutElement, IPointerClickHandler
     {
         [Tooltip("Font file bytes (rename .ttf to .ttf.bytes to import as TextAsset).")]
         [SerializeField] private TextAsset _fontAsset;
@@ -31,6 +34,11 @@ namespace HappyText.UGUI
         [SerializeField] private TextOverflow _overflow = TextOverflow.Overflow;
         [SerializeField] private float _lineSpacing = 1f;
 
+        [Tooltip("Parse <link=id>…</link> ranges and raise LinkClicked for them.")]
+        [SerializeField] private bool _parseLinks = true;
+
+        [SerializeField] private UnityEvent<string> _linkClicked = new UnityEvent<string>();
+
         private FontData _font;
         private byte[] _fontBytesOverride;
         private byte[][] _fallbackBytesOverride;
@@ -41,11 +49,18 @@ namespace HappyText.UGUI
         private readonly List<FontVariation> _variations = new List<FontVariation>();
         private readonly TextLayoutResult _layout = new TextLayoutResult();
         private readonly TextLayoutResult _measure = new TextLayoutResult();
+        private readonly List<TextLink> _links = new List<TextLink>();
+        private string _displayText;
+        private string _parsedFrom;
+
+        // Local-space anchor of the layout origin (top-left of the text block).
+        private Vector2 _blockOrigin;
+        private Vector2 _scrollOffset;
 
         public string Text
         {
             get => _text;
-            set { _text = value; SetVerticesDirty(); SetLayoutDirty(); }
+            set { _text = value; InvalidateText(); }
         }
 
         public float FontSize
@@ -84,6 +99,36 @@ namespace HappyText.UGUI
             set { _lineSpacing = value; SetVerticesDirty(); SetLayoutDirty(); }
         }
 
+        /// <summary>Shifts the drawn text inside the box (used for scrolling an input field).</summary>
+        public Vector2 ScrollOffset
+        {
+            get => _scrollOffset;
+            set { _scrollOffset = value; SetVerticesDirty(); }
+        }
+
+        /// <summary>The text actually laid out, with link tags removed.</summary>
+        public string DisplayText
+        {
+            get
+            {
+                EnsureDisplayText();
+                return _displayText;
+            }
+        }
+
+        /// <summary>Clickable ranges parsed from the markup, in display-text indices.</summary>
+        public IReadOnlyList<TextLink> Links
+        {
+            get
+            {
+                EnsureDisplayText();
+                return _links;
+            }
+        }
+
+        /// <summary>Raised when a <c>&lt;link=id&gt;</c> range is clicked.</summary>
+        public UnityEvent<string> LinkClicked => _linkClicked;
+
         /// <summary>The most recent layout — lines, runs and glyph positions.</summary>
         public TextLayoutResult LayoutResult => _layout;
 
@@ -110,6 +155,10 @@ namespace HappyText.UGUI
             SetLayoutDirty();
         }
 
+        /// <summary>Variation axes the main font exposes (empty for static fonts).</summary>
+        public FontAxis[] GetVariationAxes() =>
+            EnsureNativeState() ? _font.GetVariationAxes() : System.Array.Empty<FontAxis>();
+
         protected override void OnDestroy()
         {
             ReleaseFonts();
@@ -120,6 +169,36 @@ namespace HappyText.UGUI
             if (_sdfMaterial != null)
                 DestroyImmediate(_sdfMaterial);
             base.OnDestroy();
+        }
+
+#if UNITY_EDITOR
+        protected override void OnValidate()
+        {
+            base.OnValidate();
+            _parsedFrom = null;
+        }
+#endif
+
+        private void InvalidateText()
+        {
+            _parsedFrom = null;
+            SetVerticesDirty();
+            SetLayoutDirty();
+        }
+
+        private void EnsureDisplayText()
+        {
+            if (_parsedFrom == _text && _displayText != null) return;
+            _parsedFrom = _text;
+            if (_parseLinks && LinkMarkup.HasTags(_text))
+            {
+                _displayText = LinkMarkup.Parse(_text, _links);
+            }
+            else
+            {
+                _links.Clear();
+                _displayText = _text;
+            }
         }
 
         private void ReleaseFonts()
@@ -195,6 +274,117 @@ namespace HappyText.UGUI
                 BaseDirection = BidiAlgorithm.AutoDirection,
             };
 
+        /// <summary>
+        /// Lays the text out for the current rect and records where the block's
+        /// top-left corner sits in local space, so hit-testing and rendering
+        /// always agree.
+        /// </summary>
+        public TextLayoutResult EnsureLayout()
+        {
+            if (!EnsureNativeState()) return _layout;
+            EnsureDisplayText();
+
+            var rect = GetPixelAdjustedRect();
+            // The width is passed even when wrapping is off: the engine only
+            // wraps when asked to, but alignment needs to know the box — an
+            // RTL single-line label still has to sit against the right edge.
+            float maxHeight = _overflow == TextOverflow.Overflow ? 0f : rect.height;
+            _engine.Layout(_displayText, BuildSettings(rect.width, maxHeight), _layout);
+
+            float top = rect.yMax - _verticalAlignment switch
+            {
+                VerticalAlignment.Top => 0f,
+                VerticalAlignment.Middle => (rect.height - _layout.Height) * 0.5f,
+                _ => rect.height - _layout.Height,
+            };
+            _blockOrigin = new Vector2(rect.xMin - _scrollOffset.x, top + _scrollOffset.y);
+            return _layout;
+        }
+
+        // ---------------------------------------------------------- hit testing
+
+        /// <summary>Layout-space point (x right, y down) to this graphic's local space.</summary>
+        public Vector2 LayoutToLocal(Vector2 layoutPoint) =>
+            new Vector2(_blockOrigin.x + layoutPoint.x, _blockOrigin.y - layoutPoint.y);
+
+        /// <summary>Local-space point to layout space.</summary>
+        public Vector2 LocalToLayout(Vector2 localPoint) =>
+            new Vector2(localPoint.x - _blockOrigin.x, _blockOrigin.y - localPoint.y);
+
+        /// <summary>Layout-space rect to a local-space rect (y flips).</summary>
+        public Rect LayoutToLocal(Rect layoutRect)
+        {
+            var topLeft = LayoutToLocal(new Vector2(layoutRect.xMin, layoutRect.yMin));
+            return new Rect(topLeft.x, topLeft.y - layoutRect.height, layoutRect.width, layoutRect.height);
+        }
+
+        /// <summary>Caret index nearest a point given in this graphic's local space.</summary>
+        public int GetIndexAtLocalPoint(Vector2 localPoint)
+        {
+            EnsureLayout();
+            return TextHitTest.GetIndexAtPoint(_layout, LocalToLayout(localPoint));
+        }
+
+        /// <summary>Caret index nearest a screen point.</summary>
+        public int GetIndexAtScreenPoint(Vector2 screenPoint, Camera eventCamera)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                rectTransform, screenPoint, eventCamera, out var local);
+            return GetIndexAtLocalPoint(local);
+        }
+
+        /// <summary>Caret rectangle for a text index, in local space.</summary>
+        public Rect GetCaretRect(int index, float width)
+        {
+            EnsureLayout();
+            return LayoutToLocal(TextHitTest.GetCaretRect(_layout, index, width));
+        }
+
+        /// <summary>Selection rectangles for a text range, in local space.</summary>
+        public void GetSelectionRects(int start, int end, List<Rect> rects)
+        {
+            EnsureLayout();
+            TextHitTest.GetSelectionRects(_layout, start, end, rects);
+            for (int i = 0; i < rects.Count; i++) rects[i] = LayoutToLocal(rects[i]);
+        }
+
+        /// <summary>The link under a local-space point, if any.</summary>
+        public bool TryGetLinkAtLocalPoint(Vector2 localPoint, out TextLink link)
+        {
+            link = default;
+            EnsureDisplayText();
+            if (_links.Count == 0) return false;
+
+            int index = GetIndexAtLocalPoint(localPoint);
+            foreach (var candidate in _links)
+            {
+                if (!candidate.Contains(index)) continue;
+                // A caret index alone is ambiguous at a boundary; confirm the
+                // point really falls inside one of the link's rectangles.
+                GetSelectionRects(candidate.Start, candidate.End, s_rectScratch);
+                foreach (var rect in s_rectScratch)
+                {
+                    if (!rect.Contains(localPoint)) continue;
+                    link = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static readonly List<Rect> s_rectScratch = new List<Rect>();
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (_links.Count == 0 && !LinkMarkup.HasTags(_text)) return;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                rectTransform, eventData.position, eventData.pressEventCamera, out var local);
+            if (TryGetLinkAtLocalPoint(local, out var link))
+                _linkClicked.Invoke(link.Id);
+        }
+
+        // -------------------------------------------------------------- rendering
+
         private static readonly Vector3 s_Normal = new Vector3(0f, 0f, -1f);
         private static readonly Vector4 s_Tangent = new Vector4(1f, 0f, 0f, -1f);
         private static readonly Vector4 s_UnusedSample = new Vector4(0f, 0f, -1f, 0f);
@@ -206,20 +396,7 @@ namespace HappyText.UGUI
             vh.Clear();
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
-            var rect = GetPixelAdjustedRect();
-            float maxWidth = _wrap == TextWrap.Wrap ? rect.width : 0f;
-            float maxHeight = _overflow == TextOverflow.Overflow ? 0f : rect.height;
-            _engine.Layout(_text, BuildSettings(maxWidth, maxHeight), _layout);
-
-            // Layout space grows downward from the block's top edge; uGUI's
-            // grows upward from the rect's bottom.
-            float top = rect.yMax - _verticalAlignment switch
-            {
-                VerticalAlignment.Top => 0f,
-                VerticalAlignment.Middle => (rect.height - _layout.Height) * 0.5f,
-                _ => rect.height - _layout.Height,
-            };
-
+            EnsureLayout();
             int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
             var color32 = (Color32)color;
 
@@ -233,8 +410,8 @@ namespace HappyText.UGUI
                 // Glyphs whose tiles could visually interact must share a cluster.
                 float mergeGapUnits = 2f * GlyphRasterizer.Padding * unitsPerTilePixel;
 
-                float penX = rect.xMin + run.X;
-                float baseline = top - run.Baseline;
+                float penX = _blockOrigin.x + run.X;
+                float baseline = _blockOrigin.y - run.Baseline;
 
                 // Each cluster of ink-overlapping glyphs bakes as ONE merged SDF,
                 // so joints between connected glyphs live in the field's interior —
@@ -275,7 +452,7 @@ namespace HappyText.UGUI
                 if (!EnsureNativeState()) return 0f;
                 var settings = BuildSettings(0f, 0f);
                 settings.Wrap = TextWrap.NoWrap;
-                _engine.Layout(_text, settings, _measure);
+                _engine.Layout(DisplayText, settings, _measure);
                 return _measure.Width;
             }
         }
@@ -286,7 +463,7 @@ namespace HappyText.UGUI
             {
                 if (!EnsureNativeState()) return 0f;
                 float width = _wrap == TextWrap.Wrap ? rectTransform.rect.width : 0f;
-                _engine.Layout(_text, BuildSettings(width, 0f), _measure);
+                _engine.Layout(DisplayText, BuildSettings(width, 0f), _measure);
                 return _measure.Height;
             }
         }

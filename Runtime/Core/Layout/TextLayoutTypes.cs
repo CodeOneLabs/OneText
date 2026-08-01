@@ -158,6 +158,9 @@ namespace HappyText
         /// <summary>Total height of all laid-out lines, in render units.</summary>
         public float Height;
 
+        /// <summary>Em size this result was laid out at, in render units.</summary>
+        public float FontSize;
+
         /// <summary>True if <see cref="TextOverflow"/> dropped any line.</summary>
         public bool Truncated;
 
@@ -168,6 +171,7 @@ namespace HappyText
             Lines.Clear();
             Width = 0f;
             Height = 0f;
+            FontSize = 0f;
             Truncated = false;
         }
     }

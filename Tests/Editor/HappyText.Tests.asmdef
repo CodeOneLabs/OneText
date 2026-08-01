@@ -3,6 +3,8 @@
     "rootNamespace": "HappyText.Tests",
     "references": [
         "HappyText",
+        "HappyText.UGUI",
+        "UnityEngine.UI",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

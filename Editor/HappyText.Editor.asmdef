@@ -3,7 +3,9 @@
     "rootNamespace": "HappyText.Editor",
     "references": [
         "HappyText",
-        "HappyText.UGUI"
+        "HappyText.UGUI",
+        "UnityEngine.UI",
+        "UnityEditor.UI"
     ],
     "includePlatforms": [
         "Editor"
