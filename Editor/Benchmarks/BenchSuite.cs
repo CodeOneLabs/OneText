@@ -27,6 +27,128 @@ namespace HappyText.Benchmarks
             BenchReport.Write(outDir, "HappyText compound benchmarks", runs);
         }
 
+        /// <summary>
+        /// Runs the churn scenario with the cost breakdown on, which is the only
+        /// way to tell "the mesh path is slow" from "we are paying to bake
+        /// glyphs nobody has seen yet" — different numbers, different fixes.
+        /// </summary>
+        public static void Breakdown()
+        {
+            const int frames = 2000;
+            AtlasDiagnostics.Reset();
+            AtlasDiagnostics.Enabled = true;
+            var previousFilter = UnityEngine.Debug.unityLogger.filterLogType;
+            UnityEngine.Debug.unityLogger.filterLogType = LogType.Assert;
+
+            BenchRun run;
+            try
+            {
+                run = BenchScenarios.ChatStream(new HappyTextSubject(
+                    new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true), frames);
+            }
+            finally
+            {
+                UnityEngine.Debug.unityLogger.filterLogType = previousFilter;
+                AtlasDiagnostics.Enabled = false;
+            }
+
+            double totalMs = 0;
+            foreach (var sample in run.Samples) totalMs += sample.Milliseconds;
+            double accounted = AtlasDiagnostics.Ms(AtlasDiagnostics.OutlineTicks +
+                AtlasDiagnostics.RasterizeTicks + AtlasDiagnostics.CopyTicks +
+                AtlasDiagnostics.UploadTicks);
+
+            Debug.Log($"[breakdown] C2 over {frames} frames: {totalMs:F0} ms total " +
+                $"({totalMs / frames * 1000:F0} us/frame, median {run.Median * 1000:F0} us, " +
+                $"p99 {run.P99 * 1000:F0} us)\n" +
+                $"[breakdown] {AtlasDiagnostics.Report(frames)}\n" +
+                $"[breakdown] accounted {accounted:F0} ms of {totalMs:F0} ms " +
+                $"({accounted / totalMs:P0}); the rest is layout, shaping and mesh building");
+        }
+
+        /// <summary>
+        /// Times the same glyphs rasterized inline and through the job
+        /// scheduler, so the fixed cost of scheduling can be separated from the
+        /// distance-field work itself.
+        /// </summary>
+        public static void RasterizeModes()
+        {
+            string path = BenchFonts.CjkPath;
+            if (path == null)
+            {
+                Debug.Log("[raster] no system CJK font on this machine");
+                return;
+            }
+
+            using var font = FontData.Load(System.IO.File.ReadAllBytes(path));
+            var glyphs = new List<uint>();
+            using (var shaper = new Shaper())
+            {
+                var shaped = new List<ShapedGlyph>();
+                for (int cp = 0xAC00; cp < 0xAC00 + 400; cp++)
+                {
+                    shaped.Clear();
+                    shaper.Shape(font, char.ConvertFromUtf32(cp), shaped);
+                    foreach (var glyph in shaped) glyphs.Add(glyph.GlyphId);
+                }
+            }
+
+            // Burst compiles asynchronously in the editor: the first hundreds of
+            // calls run the managed fallback and are worthless as measurements.
+            // Warm every code path before timing anything, then alternate the
+            // modes so any remaining drift hits both equally.
+            foreach (int warmPpem in new[] { 24, 48 })
+            {
+                foreach (bool cull in new[] { true, false })
+                {
+                    GlyphRasterizer.Cull = cull;
+                    foreach (uint gid in glyphs)
+                        GlyphRasterizer.Rasterize(font, gid, warmPpem / (float)font.UnitsPerEm);
+                }
+            }
+
+            foreach (int ppem in new[] { 18, 24, 36, 48, 64 })
+            {
+                float pixelsPerUnit = ppem / (float)font.UnitsPerEm;
+                double scheduled = 0, inline = 0;
+                long pixels = 0;
+                const int passes = 2;
+                for (int pass = 0; pass < passes; pass++)
+                {
+                    scheduled += Time(() =>
+                    {
+                        GlyphRasterizer.Cull = true;
+                        foreach (uint gid in glyphs) GlyphRasterizer.Rasterize(font, gid, pixelsPerUnit);
+                    });
+                    inline += Time(() =>
+                    {
+                        GlyphRasterizer.Cull = false;
+                        long total = 0;
+                        foreach (uint gid in glyphs)
+                        {
+                            var raster = GlyphRasterizer.Rasterize(font, gid, pixelsPerUnit);
+                            total += raster.Width * raster.Height;
+                        }
+                        pixels = total;
+                    });
+                }
+
+                Debug.Log($"[raster] {ppem}ppem ({pixels / glyphs.Count} px avg): " +
+                    $"culled {scheduled * 1000 / (passes * glyphs.Count):F0} us/glyph, " +
+                    $"naive {inline * 1000 / (passes * glyphs.Count):F0} us/glyph " +
+                    $"({inline / System.Math.Max(scheduled, 1e-6):F1}x)");
+            }
+            GlyphRasterizer.Cull = true;
+        }
+
+        private static double Time(Action action)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            watch.Stop();
+            return watch.Elapsed.TotalMilliseconds;
+        }
+
         /// <summary>The HappyText variants under test: two budgets, prewarm on and off.</summary>
         public static IEnumerable<Func<ITextSubject>> Subjects()
         {

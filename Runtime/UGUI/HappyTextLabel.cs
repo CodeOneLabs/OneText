@@ -513,6 +513,11 @@ namespace HappyText.UGUI
                 // there is no boundary left to seam.
                 GlyphClusters.Split(font, _layout.Glyphs, run.GlyphStart, run.GlyphCount,
                     _clusters, _positioned, maxClusterUnits, mergeGapUnits);
+
+                // Bake everything this run is missing in one dispatch: a job per
+                // glyph spends more on scheduling than on the field itself.
+                atlas.PrepareClusters(font, _fontSize, _positioned, _clusters);
+
                 foreach (var cluster in _clusters)
                 {
                     var loc = atlas.GetOrAddCluster(font, _fontSize,

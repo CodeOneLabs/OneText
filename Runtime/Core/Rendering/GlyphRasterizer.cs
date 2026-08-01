@@ -27,18 +27,24 @@ namespace HappyText
     /// joints in connected scripts registered to each other.
     /// Main-thread synchronous for now; the async pipeline comes later.
     /// </summary>
-    public static class GlyphRasterizer
+    public static partial class GlyphRasterizer
     {
         public const int Padding = 4;
         public const float SpreadPixels = 4f;
         public const int MaxTileEdge = 512;
+
+        /// <summary>
+        /// Off only so tests can compare the culled rasterizer against the
+        /// naive one, byte for byte.
+        /// </summary>
+        public static bool Cull = true;
 
         private static readonly GlyphOutline s_outline = new GlyphOutline();
 
         public static RasterizedGlyph Rasterize(FontData font, uint glyphId, float pixelsPerUnit)
         {
             s_outline.Clear();
-            OutlineExtractor.Extract(font, glyphId, s_outline);
+            OutlineExtractor.Extract(font, glyphId, s_outline, pixelsPerUnit);
             return RasterizeContours(s_outline.Contours, null, pixelsPerUnit);
         }
 
@@ -55,85 +61,21 @@ namespace HappyText
         public static RasterizedGlyph RasterizeContours(List<List<Vector2>> contours,
             List<int> groups, float pixelsPerUnit)
         {
-            int pointCount = 0;
-            foreach (var contour in contours)
-                if (contour.Count >= 2) pointCount += contour.Count;
-
-            if (pointCount == 0)
-                return new RasterizedGlyph { IsEmpty = true };
-
-            var min = new Vector2(float.MaxValue, float.MaxValue);
-            var max = new Vector2(float.MinValue, float.MinValue);
-            foreach (var contour in contours)
+            // One request through the batch path: a single implementation to
+            // keep correct, and a single tile is just a batch of one.
+            s_singleRequest.Clear();
+            s_singleRequest.Add(new RasterizeRequest
             {
-                foreach (var p in contour)
-                {
-                    min = Vector2.Min(min, p);
-                    max = Vector2.Max(max, p);
-                }
-            }
-
-            int width = Mathf.Min(MaxTileEdge, Mathf.CeilToInt((max.x - min.x) * pixelsPerUnit) + 2 * Padding);
-            int height = Mathf.Min(MaxTileEdge, Mathf.CeilToInt((max.y - min.y) * pixelsPerUnit) + 2 * Padding);
-            float unitsPerPixel = 1f / pixelsPerUnit;
-            var origin = min - new Vector2(Padding, Padding) * unitsPerPixel;
-
-            int contourCount = CountContours(contours);
-            var points = new NativeArray<float2>(pointCount, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var ranges = new NativeArray<int2>(contourCount, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var contourGroups = new NativeArray<int>(contourCount, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var output = new NativeArray<byte>(width * height, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-
-            int pi = 0, ci = 0;
-            for (int k = 0; k < contours.Count; k++)
-            {
-                var contour = contours[k];
-                if (contour.Count < 2) continue;
-                contourGroups[ci] = groups?[k] ?? 0;
-                ranges[ci++] = new int2(pi, contour.Count);
-                foreach (var p in contour)
-                    points[pi++] = new float2(p.x, p.y);
-            }
-
-            var job = new SdfRasterizeJob
-            {
-                Points = points,
-                ContourRanges = ranges,
-                ContourGroups = contourGroups,
-                Width = width,
-                OriginUnits = new float2(origin.x, origin.y),
-                UnitsPerPixel = unitsPerPixel,
-                SpreadPixels = SpreadPixels,
-                Output = output,
-            };
-            job.Schedule(width * height, 64).Complete();
-
-            var result = new RasterizedGlyph
-            {
-                Pixels = output.ToArray(),
-                Width = width,
-                Height = height,
-                OriginUnits = origin,
-                UnitsPerPixel = unitsPerPixel,
-            };
-
-            points.Dispose();
-            ranges.Dispose();
-            contourGroups.Dispose();
-            output.Dispose();
-            return result;
+                Contours = contours,
+                Groups = groups,
+                PixelsPerUnit = pixelsPerUnit,
+            });
+            RasterizeBatch(s_singleRequest, s_singleResult);
+            return s_singleResult.Count > 0 ? s_singleResult[0] : new RasterizedGlyph { IsEmpty = true };
         }
 
-        private static int CountContours(List<List<Vector2>> contours)
-        {
-            int n = 0;
-            foreach (var contour in contours)
-                if (contour.Count >= 2) n++;
-            return n;
-        }
+        private static readonly List<RasterizeRequest> s_singleRequest = new List<RasterizeRequest>(1);
+        private static readonly List<RasterizedGlyph> s_singleResult = new List<RasterizedGlyph>(1);
+
     }
 }
