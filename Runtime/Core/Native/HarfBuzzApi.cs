@@ -1,0 +1,132 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace HappyText.Native
+{
+    /// <summary>
+    /// Raw P/Invoke surface of libHarfBuzzSharp (plain HarfBuzz C API).
+    /// Keep this file mechanical: one extern per hb_* entry point, no logic.
+    /// </summary>
+    internal static class HarfBuzzApi
+    {
+#if UNITY_IOS && !UNITY_EDITOR
+        private const string Lib = "__Internal";
+#else
+        private const string Lib = "HarfBuzzSharp";
+#endif
+        internal const int HB_MEMORY_MODE_READONLY = 1;
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_version_string();
+
+        // --- blob / face / font ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_blob_create(IntPtr data, uint length, int memoryMode, IntPtr userData, IntPtr destroyFunc);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_blob_destroy(IntPtr blob);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_face_create(IntPtr blob, uint index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_face_destroy(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_face_get_upem(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_font_create(IntPtr face);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_font_destroy(IntPtr font);
+
+        // --- buffer / shaping ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_buffer_create();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_buffer_destroy(IntPtr buffer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_buffer_reset(IntPtr buffer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe void hb_buffer_add_utf16(IntPtr buffer, ushort* text, int textLength, uint itemOffset, int itemLength);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_buffer_guess_segment_properties(IntPtr buffer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_shape(IntPtr font, IntPtr buffer, IntPtr features, uint numFeatures);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe HBGlyphInfo* hb_buffer_get_glyph_infos(IntPtr buffer, out uint length);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern unsafe HBGlyphPosition* hb_buffer_get_glyph_positions(IntPtr buffer, out uint length);
+
+        // --- draw (outline extraction) ---
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void DrawMoveToFunc(IntPtr dfuncs, IntPtr drawData, IntPtr drawState, float toX, float toY, IntPtr userData);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void DrawLineToFunc(IntPtr dfuncs, IntPtr drawData, IntPtr drawState, float toX, float toY, IntPtr userData);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void DrawQuadraticToFunc(IntPtr dfuncs, IntPtr drawData, IntPtr drawState, float controlX, float controlY, float toX, float toY, IntPtr userData);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void DrawCubicToFunc(IntPtr dfuncs, IntPtr drawData, IntPtr drawState, float control1X, float control1Y, float control2X, float control2Y, float toX, float toY, IntPtr userData);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void DrawClosePathFunc(IntPtr dfuncs, IntPtr drawData, IntPtr drawState, IntPtr userData);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_draw_funcs_create();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_destroy(IntPtr dfuncs);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_set_move_to_func(IntPtr dfuncs, DrawMoveToFunc func, IntPtr userData, IntPtr destroy);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_set_line_to_func(IntPtr dfuncs, DrawLineToFunc func, IntPtr userData, IntPtr destroy);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_set_quadratic_to_func(IntPtr dfuncs, DrawQuadraticToFunc func, IntPtr userData, IntPtr destroy);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_set_cubic_to_func(IntPtr dfuncs, DrawCubicToFunc func, IntPtr userData, IntPtr destroy);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_draw_funcs_set_close_path_func(IntPtr dfuncs, DrawClosePathFunc func, IntPtr userData, IntPtr destroy);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_font_draw_glyph(IntPtr font, uint glyph, IntPtr dfuncs, IntPtr drawData);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBGlyphInfo
+    {
+        public uint Codepoint; // glyph id after shaping
+        public uint Mask;
+        public uint Cluster;   // UTF-16 code-unit index into the source string
+        public uint Var1;
+        public uint Var2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HBGlyphPosition
+    {
+        public int XAdvance; // font units
+        public int YAdvance;
+        public int XOffset;
+        public int YOffset;
+        public uint Var;
+    }
+}
