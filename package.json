@@ -1,0 +1,29 @@
+{
+  "name": "com.happytext.core",
+  "displayName": "HappyText",
+  "version": "0.1.0",
+  "unity": "2021.3",
+  "description": "Free, open-source text engine for Unity. Every language, shaped correctly — HarfBuzz + FreeType based OpenType shaping (Arabic, Devanagari, Thai, and more), bidirectional text, SDF rendering, and drop-in uGUI integration. MIT licensed, no paid tiers.",
+  "keywords": [
+    "text",
+    "font",
+    "harfbuzz",
+    "freetype",
+    "shaping",
+    "unicode",
+    "bidi",
+    "arabic",
+    "sdf",
+    "ui"
+  ],
+  "dependencies": {
+    "com.unity.burst": "1.8.4",
+    "com.unity.collections": "1.4.0",
+    "com.unity.mathematics": "1.2.6",
+    "com.unity.ugui": "1.0.0"
+  },
+  "author": {
+    "name": "HappyText contributors"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,17 @@
+{
+    "name": "HappyText.UGUI",
+    "rootNamespace": "HappyText.UGUI",
+    "references": [
+        "HappyText",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,60 @@
+# HappyText
+
+**Free, open-source text engine for Unity. Every language, shaped correctly.**
+
+HappyText brings real OpenType text shaping to Unity — the same approach used by
+Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
+ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
+correctly, out of the box, for free.
+
+> Status: **early development (M0 — scaffolding)**. Not usable yet. Star/watch
+> to follow along.
+
+## Why
+
+Unity's built-in text solutions cannot correctly shape complex scripts. If your
+game ships in Arabic, Hindi, Thai, or any script that needs contextual glyph
+substitution, you have been living with workarounds. HappyText's goal is simple:
+**correct text rendering should not be a paid feature.**
+
+## Design pillars
+
+1. **Correctness first** — HarfBuzz for OpenType shaping (GSUB/GPOS), Unicode
+   algorithms (UAX #9 BiDi, UAX #14 line breaking, UAX #29 segmentation)
+   validated against the official Unicode test suites.
+2. **Drop-in uGUI integration** — a `MaskableGraphic`-based component that
+   behaves the way you expect: works with `RectTransform`, layout groups,
+   `ContentSizeFitter`, masks, and raycasting. Migrating a `Text` or TMP label
+   should feel boring.
+3. **Modern rendering** — curve-based SDF/MSDF glyph rasterization (Burst),
+   shared texture-array atlas with LRU eviction.
+4. **Engine/UI separation** — the core (shaping, layout, atlas) has no uGUI
+   dependency, so additional frontends (UI Toolkit, world-space text) are
+   thin layers.
+5. **Free forever** — MIT licensed. All features. No Pro tier.
+
+## Roadmap
+
+| Milestone | Scope |
+|---|---|
+| M0 | Package scaffolding, repo, CI |
+| M1 | HarfBuzz + FreeType bindings; first shaped glyphs on screen |
+| M2 | SDF atlas pipeline (Burst rasterizer, Texture2DArray, LRU) |
+| M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) |
+| M4 | Layout, alignment, font stacks & fallback, variable fonts |
+| M5 | uGUI component polish: input field, links/click events, inspector UX |
+| M6 | Rich text markup, style system, emoji |
+
+## Requirements
+
+- Unity 2021.3 LTS or newer
+
+## License
+
+[MIT](LICENSE). Native dependencies (HarfBuzz, FreeType) are permissively
+licensed; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) — including the project's clean-room
+policy (we build from public specifications and open-source references only).

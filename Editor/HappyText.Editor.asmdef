@@ -1,0 +1,19 @@
+{
+    "name": "HappyText.Editor",
+    "rootNamespace": "HappyText.Editor",
+    "references": [
+        "HappyText",
+        "HappyText.UGUI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
