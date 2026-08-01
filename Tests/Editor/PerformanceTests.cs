@@ -126,26 +126,42 @@ namespace HappyText.Tests
             // How much of a line ends up merged into one atlas tile decides how
             // well the cache survives changing text: a tile that covers a whole
             // word has to be re-rasterized whenever any letter in it changes.
-            using var font = LoadFont(LatinFontPath);
+            using var latin = LoadFont(LatinFontPath);
+            using var arabic = LoadFont(ArabicFontPath);
             using var shaper = new Shaper();
-            var glyphs = new List<ShapedGlyph>();
-            shaper.Shape(font, "The quick brown fox", glyphs);
 
+            // Latin letters stand apart, so they must stay one tile each — that
+            // is what lets the cache survive an edit. Arabic letters join, so
+            // they must still merge or the joint seams.
+            int latinLargest = Tiles(shaper, latin, "The quick brown fox", Shaper.Direction.LeftToRight);
+            int arabicLargest = Tiles(shaper, arabic, "ورحمة الله", Shaper.Direction.RightToLeft);
+
+            Assert.AreEqual(1, latinLargest, "separate letters must not share a tile");
+            Assert.Greater(arabicLargest, 1, "joined letters must share a tile");
+        }
+
+        private static int Tiles(Shaper shaper, FontData font, string text, Shaper.Direction direction)
+        {
+            var glyphs = new List<ShapedGlyph>();
+            shaper.Shape(font, text, 0, text.Length, direction, glyphs);
             var clusters = new List<GlyphClusters.Cluster>();
             var positioned = new List<PositionedGlyph>();
 
+            int largest = 0;
             foreach (float size in new[] { 16f, 24f, 48f, 96f })
             {
                 int ppem = GlyphAtlas.QuantizePixelsPerEm(size);
                 float unitsPerTilePixel = font.UnitsPerEm / (float)ppem;
                 GlyphClusters.Split(font, glyphs, clusters, positioned,
-                    1000f * unitsPerTilePixel, 2f * GlyphRasterizer.Padding * unitsPerTilePixel);
+                    1000f * unitsPerTilePixel, GlyphClusters.DefaultMergeGapUnits(font));
 
-                int largest = 0;
-                foreach (var cluster in clusters) largest = System.Math.Max(largest, cluster.Count);
-                Debug.Log($"[perf] clusters at {size}px: {clusters.Count} tiles for {glyphs.Count} glyphs " +
-                          $"(largest tile holds {largest} glyphs)");
+                int biggest = 0;
+                foreach (var cluster in clusters) biggest = System.Math.Max(biggest, cluster.Count);
+                largest = System.Math.Max(largest, biggest);
+                Debug.Log($"[perf] clusters '{text}' at {size}px: {clusters.Count} tiles for " +
+                          $"{glyphs.Count} glyphs (largest tile holds {biggest})");
             }
+            return largest;
         }
 
         [Test]

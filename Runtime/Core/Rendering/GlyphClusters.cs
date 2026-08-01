@@ -51,6 +51,21 @@ namespace HappyText
         [System.ThreadStatic] private static List<InkSpan> t_spans;
 
         /// <summary>
+        /// Interaction distance for clustering, in font units: how close two
+        /// glyphs' ink has to be before they must be baked as one tile.
+        ///
+        /// This is a cache-vs-seam trade. Connected scripts join with overlaps
+        /// or gaps of a few font units, and those must merge or the joint
+        /// shows a seam. Merging anything further apart than that is pure cost:
+        /// the tile then covers several glyphs, so its cache key changes
+        /// whenever any of them changes, and a word-sized tile has to be
+        /// re-rasterized when one letter is edited. Keep it tight — 1% of an em
+        /// is well above the real join gaps and far below the spacing between
+        /// separate letters at any size.
+        /// </summary>
+        public static float DefaultMergeGapUnits(FontData font) => font.UnitsPerEm * 0.01f;
+
+        /// <summary>
         /// Groups a run's glyphs into ink-overlap clusters. Fills
         /// <paramref name="positioned"/> with cluster-relative glyph
         /// placements and <paramref name="clusters"/> with ranges into it.

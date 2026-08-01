@@ -443,8 +443,9 @@ namespace HappyText.UGUI
                 float unitsPerTilePixel = font.UnitsPerEm / (float)ppem;
                 // A cluster's merged tile must fit the atlas; cap its ink width.
                 float maxClusterUnits = 1000f * unitsPerTilePixel;
-                // Glyphs whose tiles could visually interact must share a cluster.
-                float mergeGapUnits = 2f * GlyphRasterizer.Padding * unitsPerTilePixel;
+                // Glyphs whose ink joins must share a cluster; anything further
+                // apart stays its own tile so the cache survives text edits.
+                float mergeGapUnits = GlyphClusters.DefaultMergeGapUnits(font);
 
                 float penX = _blockOrigin.x + run.X;
                 float baseline = _blockOrigin.y - run.Baseline;
@@ -468,7 +469,8 @@ namespace HappyText.UGUI
                 }
             }
 
-            _atlas.Flush();
+            // One upload per frame for the whole canvas, not one per label.
+            AtlasFlushScheduler.Request();
         }
 
         // ------------------------------------------------------------ ILayoutElement

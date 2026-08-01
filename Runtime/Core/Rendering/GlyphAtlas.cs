@@ -219,7 +219,15 @@ namespace HappyText
             return location;
         }
 
-        /// <summary>Upload pending tile writes to the GPU. Call once per rebuild.</summary>
+        /// <summary>True when tiles have been written but not yet uploaded.</summary>
+        public bool HasPendingUpload => _dirty;
+
+        /// <summary>
+        /// Uploads pending tile writes to the GPU. This costs a full texture
+        /// upload, so call it once per frame after every rebuild that ran —
+        /// not once per label. Frontends should go through their own scheduler
+        /// (see HappyText.UGUI.AtlasFlushScheduler).
+        /// </summary>
         public void Flush()
         {
             if (!_dirty) return;
