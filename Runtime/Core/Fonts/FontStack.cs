@@ -7,16 +7,49 @@ namespace HappyText
     /// An ordered list of fonts: the first one that has a glyph for a
     /// character wins. Fallback is configured once, here, instead of being
     /// chained per font asset — the pain point this project set out to remove.
+    ///
+    /// Each entry may also carry bold, italic and bold-italic faces. When it
+    /// does not, and the face is variable, <c>&lt;b&gt;</c> and
+    /// <c>&lt;i&gt;</c> are served by instancing its axes instead. When it is
+    /// neither, they do nothing at all and say so through
+    /// <see cref="TryGetStyled"/> — a wrong-looking bold is a bug report, and
+    /// a silently ignored one is a question on the forum.
     /// </summary>
     public sealed class FontStack : IDisposable
     {
+        /// <summary>Which face of a family a run wants.</summary>
+        [Flags]
+        public enum Face
+        {
+            Regular = 0,
+            Bold = 1,
+            Italic = 2,
+            BoldItalic = Bold | Italic,
+        }
+
+        private sealed class Entry
+        {
+            public FontData Regular;
+            public readonly FontData[] Explicit = new FontData[4];  // indexed by Face
+            public readonly FontData[] Instanced = new FontData[4]; // built from variable axes
+            public bool[] Attempted = new bool[4];
+        }
+
+        private readonly List<Entry> _entries = new List<Entry>();
         private readonly List<FontData> _fonts = new List<FontData>();
         private readonly Dictionary<int, int> _coverage = new Dictionary<int, int>();
         private readonly bool _ownsFonts;
 
+        /// <summary>Weight applied when bold is synthesized from a `wght` axis.</summary>
+        public float BoldWeight { get; set; } = 700f;
+
+        /// <summary>Slant applied when italic is synthesized from a `slnt` axis, in degrees.</summary>
+        public float ItalicSlant { get; set; } = -10f;
+
         /// <param name="ownsFonts">
         /// When true the stack disposes its fonts; pass false for fonts whose
-        /// lifetime is owned elsewhere.
+        /// lifetime is owned elsewhere. Instanced faces the stack builds itself
+        /// are always its own to dispose, either way.
         /// </param>
         public FontStack(bool ownsFonts = false)
         {
@@ -30,17 +63,39 @@ namespace HappyText
 
         public int Count => _fonts.Count;
 
-        public void Add(FontData font)
+        public void Add(FontData font) => Add(font, null, null, null);
+
+        /// <summary>
+        /// Adds a family: a regular face and, optionally, the real bold and
+        /// italic faces that go with it. Real faces always beat instanced ones
+        /// — a designed bold is not an interpolated one.
+        /// </summary>
+        public void Add(FontData regular, FontData bold, FontData italic, FontData boldItalic)
         {
-            if (font == null || !font.IsValid) return;
-            _fonts.Add(font);
+            if (regular == null || !regular.IsValid) return;
+            var entry = new Entry { Regular = regular };
+            entry.Explicit[(int)Face.Bold] = Valid(bold);
+            entry.Explicit[(int)Face.Italic] = Valid(italic);
+            entry.Explicit[(int)Face.BoldItalic] = Valid(boldItalic);
+            _entries.Add(entry);
+            _fonts.Add(regular);
             _coverage.Clear();
         }
 
+        private static FontData Valid(FontData font) => font != null && font.IsValid ? font : null;
+
         public void Clear()
         {
-            if (_ownsFonts)
-                foreach (var font in _fonts) font.Dispose();
+            foreach (var entry in _entries)
+            {
+                // Instanced faces belong to the stack whatever ownsFonts says:
+                // nobody else has a reference to them.
+                foreach (var instanced in entry.Instanced) instanced?.Dispose();
+                if (!_ownsFonts) continue;
+                entry.Regular?.Dispose();
+                foreach (var face in entry.Explicit) face?.Dispose();
+            }
+            _entries.Clear();
             _fonts.Clear();
             _coverage.Clear();
         }
@@ -63,6 +118,94 @@ namespace HappyText
                 _coverage[codepoint] = index;
             }
             return _fonts[index];
+        }
+
+        /// <summary>
+        /// Same, in the bold and/or italic face of whichever family covers the
+        /// character. Coverage is decided on the regular face: a family that
+        /// can draw a character in regular is the family that should draw it in
+        /// bold, even if its bold face is missing a glyph or two.
+        /// </summary>
+        public FontData Resolve(int codepoint, bool bold, bool italic)
+        {
+            var regular = Resolve(codepoint);
+            if (!bold && !italic) return regular;
+
+            var face = (bold ? Face.Bold : 0) | (italic ? Face.Italic : 0);
+            return TryGetStyled(regular, face, out var styled) ? styled : regular;
+        }
+
+        /// <summary>
+        /// The styled face for a family, if one can be had. False means the
+        /// family has neither a real face nor the axes to instance one — the
+        /// caller gets the regular face and may want to say so.
+        /// </summary>
+        public bool TryGetStyled(FontData regular, Face face, out FontData styled)
+        {
+            styled = regular;
+            if (face == Face.Regular || regular == null) return true;
+
+            var entry = FindEntry(regular);
+            if (entry == null) return false;
+
+            var wanted = entry.Explicit[(int)face];
+            if (wanted != null) { styled = wanted; return true; }
+
+            // Bold-italic falls back to whichever half exists before giving up.
+            if (face == Face.BoldItalic)
+            {
+                var half = entry.Explicit[(int)Face.Bold] ?? entry.Explicit[(int)Face.Italic];
+                if (half != null) { styled = half; return true; }
+            }
+
+            if (entry.Instanced[(int)face] != null) { styled = entry.Instanced[(int)face]; return true; }
+            if (entry.Attempted[(int)face]) return false;
+            entry.Attempted[(int)face] = true;
+
+            var instanced = Instance(entry.Regular, face);
+            if (instanced == null) return false;
+            entry.Instanced[(int)face] = instanced;
+            styled = instanced;
+            return true;
+        }
+
+        private Entry FindEntry(FontData regular)
+        {
+            foreach (var entry in _entries)
+                if (entry.Regular == regular) return entry;
+            return null;
+        }
+
+        /// <summary>
+        /// Builds a styled instance from a variable font's axes, or returns
+        /// null when the font has none to move.
+        /// </summary>
+        private FontData Instance(FontData regular, Face face)
+        {
+            if (!regular.IsVariable) return null;
+
+            bool hasWeight = false, hasSlant = false, hasItalic = false;
+            foreach (var axis in regular.GetVariationAxes())
+            {
+                if (axis.Tag == "wght") hasWeight = true;
+                else if (axis.Tag == "slnt") hasSlant = true;
+                else if (axis.Tag == "ital") hasItalic = true;
+            }
+
+            var variations = new List<FontVariation>(2);
+            if ((face & Face.Bold) != 0 && hasWeight) variations.Add(new FontVariation("wght", BoldWeight));
+            if ((face & Face.Italic) != 0)
+            {
+                // `ital` is a switch, `slnt` is an angle; a font offers one or
+                // the other, effectively never both.
+                if (hasItalic) variations.Add(new FontVariation("ital", 1f));
+                else if (hasSlant) variations.Add(new FontVariation("slnt", ItalicSlant));
+            }
+
+            // Nothing moved means nothing to instance — say so rather than
+            // hand back a duplicate of the regular face, which would cost an
+            // hb_font and a second set of atlas tiles for identical glyphs.
+            return variations.Count == 0 ? null : regular.CreateVariant(variations.ToArray());
         }
 
         /// <summary>Convenience: a stack holding a single font.</summary>

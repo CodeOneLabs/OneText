@@ -155,12 +155,25 @@ namespace HappyText.Tests
         }
 
         // ------------------------------------------------------------ link markup
+        //
+        // Links used to have a parser of their own; they are one tag in the
+        // rich-text parser now. These stay as they were, because the behaviour
+        // they pin is the behaviour link handling still has to have.
+
+        private static string ParseLinks(string source, List<TextLink> links)
+        {
+            var result = new RichTextResult();
+            RichTextParser.Parse(source, result);
+            links.Clear();
+            links.AddRange(result.Links);
+            return result.Text;
+        }
 
         [Test]
         public void Link_Tags_Are_Stripped_And_Reported()
         {
             var links = new List<TextLink>();
-            string display = LinkMarkup.Parse("see <link=docs>the manual</link> now", links);
+            string display = ParseLinks("see <link=docs>the manual</link> now", links);
 
             Assert.AreEqual("see the manual now", display);
             Assert.AreEqual(1, links.Count);
@@ -175,11 +188,11 @@ namespace HappyText.Tests
         {
             var links = new List<TextLink>();
 
-            Assert.AreEqual("a < b and 5<6", LinkMarkup.Parse("a < b and 5<6", links));
+            Assert.AreEqual("a < b and 5<6", ParseLinks("a < b and 5<6", links));
             Assert.IsEmpty(links);
 
             // An unterminated tag still links to the end of the text.
-            string display = LinkMarkup.Parse("go <link=\"x\">there", links);
+            string display = ParseLinks("go <link=\"x\">there", links);
             Assert.AreEqual("go there", display);
             Assert.AreEqual(1, links.Count);
             Assert.AreEqual("x", links[0].Id, "quotes around the id are optional");
@@ -190,14 +203,18 @@ namespace HappyText.Tests
         public void Nested_Links_Report_Both_Ranges()
         {
             var links = new List<TextLink>();
-            string display = LinkMarkup.Parse("<link=a>one <link=b>two</link></link>", links);
+            string display = ParseLinks("<link=a>one <link=b>two</link></link>", links);
 
             Assert.AreEqual("one two", display);
             Assert.AreEqual(2, links.Count);
-            Assert.AreEqual("a", links[0].Id);
-            Assert.AreEqual("one two", display.Substring(links[0].Start, links[0].Length));
-            Assert.AreEqual("b", links[1].Id);
-            Assert.AreEqual("two", display.Substring(links[1].Start, links[1].Length));
+
+            // Innermost first, because that is the order they close in — and
+            // the order hit-testing wants: it returns the first link containing
+            // the point, and for nested links the specific one is the answer.
+            Assert.AreEqual("b", links[0].Id);
+            Assert.AreEqual("two", display.Substring(links[0].Start, links[0].Length));
+            Assert.AreEqual("a", links[1].Id);
+            Assert.AreEqual("one two", display.Substring(links[1].Start, links[1].Length));
         }
 
         // ------------------------------------------------------------ input field

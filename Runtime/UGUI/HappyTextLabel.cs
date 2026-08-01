@@ -35,8 +35,9 @@ namespace HappyText.UGUI
         [SerializeField] private TextOverflow _overflow = TextOverflow.Overflow;
         [SerializeField] private float _lineSpacing = 1f;
 
-        [Tooltip("Parse <link=id>…</link> ranges and raise LinkClicked for them.")]
-        [SerializeField] private bool _parseLinks = true;
+        [Tooltip("Parse rich-text markup: <b> <i> <u> <s> <color> <size> <mark> <nobr> " +
+                 "<align> <voffset> <cspace> <link>. Malformed tags stay as literal text.")]
+        [SerializeField] private bool _richText = true;
 
         [SerializeField] private UnityEvent<string> _linkClicked = new UnityEvent<string>();
 
@@ -50,8 +51,10 @@ namespace HappyText.UGUI
         private readonly TextLayoutResult _layout = new TextLayoutResult();
         private readonly TextLayoutResult _measure = new TextLayoutResult();
         private readonly List<TextLink> _links = new List<TextLink>();
+        private readonly RichTextResult _markup = new RichTextResult();
         private string _displayText;
         private string _parsedFrom;
+        private bool _parsedRich;
 
         // Local-space anchor of the layout origin (top-left of the text block).
         private Vector2 _blockOrigin;
@@ -223,16 +226,32 @@ namespace HappyText.UGUI
 
         private void EnsureDisplayText()
         {
-            if (_parsedFrom == _text && _displayText != null) return;
+            if (_parsedFrom == _text && _displayText != null && _parsedRich == _richText) return;
             _parsedFrom = _text;
-            if (_parseLinks && LinkMarkup.HasTags(_text))
+            _parsedRich = _richText;
+
+            if (_richText && RichTextParser.MightHaveMarkup(_text))
             {
-                _displayText = LinkMarkup.Parse(_text, _links);
+                RichTextParser.Parse(_text, _markup);
+                _displayText = _markup.Text;
+                _links.Clear();
+                _links.AddRange(_markup.Links);
             }
             else
             {
+                _markup.Clear();
                 _links.Clear();
-                _displayText = _text;
+                _displayText = _text ?? string.Empty;
+            }
+        }
+
+        /// <summary>Style spans over <see cref="DisplayText"/>, or null for plain text.</summary>
+        private IReadOnlyList<TextStyleSpan> Spans
+        {
+            get
+            {
+                EnsureDisplayText();
+                return _markup.HasMarkup ? _markup.Spans : null;
             }
         }
 
@@ -362,6 +381,10 @@ namespace HappyText.UGUI
                 Overflow = _overflow,
                 LineSpacing = _lineSpacing,
                 BaseDirection = BidiAlgorithm.AutoDirection,
+                Spans = Spans,
+                Alignments = _markup.HasMarkup && _markup.Alignments.Count > 0
+                    ? _markup.Alignments
+                    : null,
             };
 
         /// <summary>
@@ -466,7 +489,7 @@ namespace HappyText.UGUI
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (_links.Count == 0 && !LinkMarkup.HasTags(_text)) return;
+            if (_links.Count == 0 && !RichTextParser.MightHaveMarkup(_text)) return;
             RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 rectTransform, eventData.position, eventData.pressEventCamera, out var local);
             if (TryGetLinkAtLocalPoint(local, out var link))
@@ -510,7 +533,6 @@ namespace HappyText.UGUI
                 _meshHeapMark = afterLayout;
             }
 
-            int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
             var color32 = (Color32)color;
             // Fetched per rebuild, not cached: changing the atlas budget in
             // Project Settings replaces the atlas underneath us.
@@ -520,8 +542,15 @@ namespace HappyText.UGUI
             foreach (var run in _layout.Runs)
             {
                 var font = run.Font;
-                float scale = _fontSize / font.UnitsPerEm;
-                float unitsPerTilePixel = font.UnitsPerEm / (float)ppem;
+                // Per run, not per label: <size> means a run can be a different
+                // size from the one the label was configured with, and the
+                // atlas density bucket has to follow it or the tile is fetched
+                // at the wrong resolution.
+                float runSize = run.FontSize > 0f ? run.FontSize : _fontSize;
+                int runPpem = GlyphAtlas.QuantizePixelsPerEm(runSize);
+                float scale = runSize / font.UnitsPerEm;
+                var runColor = run.Style.HasColor ? Multiply(color32, run.Style.Color) : color32;
+                float unitsPerTilePixel = font.UnitsPerEm / (float)runPpem;
                 // A cluster's merged tile must fit the atlas; cap its ink width.
                 float maxClusterUnits = 1000f * unitsPerTilePixel;
                 // Glyphs whose ink joins must share a cluster; anything further
@@ -529,7 +558,7 @@ namespace HappyText.UGUI
                 float mergeGapUnits = GlyphClusters.DefaultMergeGapUnits(font);
 
                 float penX = _blockOrigin.x + run.X;
-                float baseline = _blockOrigin.y - run.Baseline;
+                float baseline = _blockOrigin.y - run.Baseline + run.BaselineShift;
 
                 // Each cluster of ink-overlapping glyphs bakes as ONE merged SDF,
                 // so joints between connected glyphs live in the field's interior —
@@ -542,13 +571,13 @@ namespace HappyText.UGUI
                 // Bake everything this run is missing in one dispatch: a job per
                 // glyph spends more on scheduling than on the field itself.
                 long lookupStartedAt = AtlasDiagnostics.Now;
-                atlas.PrepareClusters(font, _fontSize, _positioned, _clusters);
+                atlas.PrepareClusters(font, runSize, _positioned, _clusters);
                 AtlasDiagnostics.Add(ref AtlasDiagnostics.LookupTicks, lookupStartedAt);
 
                 foreach (var cluster in _clusters)
                 {
                     lookupStartedAt = AtlasDiagnostics.Now;
-                    var loc = atlas.GetOrAddCluster(font, _fontSize,
+                    var loc = atlas.GetOrAddCluster(font, runSize,
                         _positioned, cluster.Start, cluster.Count, cluster.Hash);
                     AtlasDiagnostics.Add(ref AtlasDiagnostics.LookupTicks, lookupStartedAt);
                     if (!loc.HasPixels) continue;
@@ -558,7 +587,7 @@ namespace HappyText.UGUI
                     float y = baseline + loc.OriginUnits.y * scale;
                     EmitQuad(vh, x, y,
                         loc.SizeUnits.x * scale, loc.SizeUnits.y * scale,
-                        loc.UvRect, loc.Layer, color32);
+                        loc.UvRect, loc.Layer, runColor);
                     AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
                 }
             }
@@ -623,6 +652,15 @@ namespace HappyText.UGUI
 
         public float maxHeight => -1f;
 #endif
+
+        /// <summary>
+        /// The label's colour tinted by a <c>&lt;color&gt;</c> tag. Multiplying
+        /// rather than replacing is what makes fading a label out still fade
+        /// its coloured words — the tag says "red", not "opaque red".
+        /// </summary>
+        private static Color32 Multiply(Color32 a, Color32 b) => new Color32(
+            (byte)(a.r * b.r / 255), (byte)(a.g * b.g / 255),
+            (byte)(a.b * b.b / 255), (byte)(a.a * b.a / 255));
 
         private static void EmitQuad(VertexHelper vh, float x, float y, float w, float h,
             Rect uv, int layer, Color32 c)

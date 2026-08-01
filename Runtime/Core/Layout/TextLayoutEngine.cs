@@ -19,12 +19,14 @@ namespace HappyText
     {
         private const string EllipsisText = "…";
 
-        /// <summary>A stretch of text with a single font and bidi level, in logical order.</summary>
+        /// <summary>A stretch of text with one font, bidi level and style, in logical order.</summary>
         private struct Item
         {
             public FontData Font;
             public byte Level;
             public int Start, End;
+            public TextStyle Style;
+            public float FontSize;     // the style's size, resolved against the label's
         }
 
         private readonly Shaper _shaper = new Shaper();
@@ -42,6 +44,7 @@ namespace HappyText
         public void Layout(string text, in TextLayoutSettings settings, TextLayoutResult result)
         {
             result.Clear();
+            _spanCursor = 0;
             var primary = settings.Fonts?.Primary;
             if (primary == null || settings.FontSize <= 0f) return;
             result.FontSize = settings.FontSize;
@@ -56,6 +59,7 @@ namespace HappyText
 
             EnsureCapacity(n);
             LineBreaker.Analyze(text, _opportunities);
+            SuppressNoBreakOpportunities(settings, n);
             TextSegmenter.GraphemeBoundaries(text, _graphemes);
             Array.Clear(_graphemeStart, 0, n + 1);
             foreach (int boundary in _graphemes) _graphemeStart[boundary] = true;
@@ -93,6 +97,32 @@ namespace HappyText
             Layout(text, TextLayoutSettings.Default(stack, fontSize), result);
         }
 
+        /// <summary>
+        /// Turns off wrapping inside <c>&lt;nobr&gt;</c>.
+        ///
+        /// This edits the opportunity table rather than teaching the wrapper
+        /// about styles, because that is what nobr means: a stretch of text
+        /// with no break opportunities inside it. Mandatory breaks survive —
+        /// an explicit newline is not a wrapping decision, and swallowing it
+        /// would lose the author's text.
+        /// </summary>
+        private void SuppressNoBreakOpportunities(in TextLayoutSettings settings, int length)
+        {
+            var spans = settings.Spans;
+            if (spans == null) return;
+
+            foreach (var span in spans)
+            {
+                if (!span.Style.NoBreak) continue;
+                // The opportunity AT the span's start is where the line may
+                // break before it, which nobr does not forbid; the ones inside
+                // it are.
+                for (int i = span.Start + 1; i < span.End && i <= length; i++)
+                    if (_opportunities[i] == LineBreaker.Opportunity.Allowed)
+                        _opportunities[i] = LineBreaker.Opportunity.None;
+            }
+        }
+
         private void EnsureCapacity(int length)
         {
             if (_opportunities.Length < length + 1)
@@ -123,37 +153,50 @@ namespace HappyText
             {
                 int runEnd = Math.Min(run.Start + run.Length, end);
                 FontData current = null;
+                var currentStyle = TextStyle.Default;
+                float currentSize = settings.FontSize;
                 int itemStart = run.Start;
                 for (int i = run.Start; i < runEnd;)
                 {
                     int cp = char.ConvertToUtf32(text, i);
                     int width = char.IsHighSurrogate(text[i]) ? 2 : 1;
 
-                    // Font selection happens per grapheme cluster: marks must
-                    // never be split away from the base they attach to.
-                    if (_graphemeStart[i])
+                    // Font and style are decided per grapheme cluster: marks
+                    // must never be split away from the base they attach to,
+                    // and neither must the style that base is drawn in.
+                    if (_graphemeStart[i] || current == null)
                     {
-                        var font = settings.Fonts.Resolve(cp);
+                        var style = ResolveStyle(settings, i);
+                        float size = style.ResolveSize(settings.FontSize);
+                        var font = ResolveFont(settings, style, cp);
                         if (current == null)
                         {
                             current = font;
+                            currentStyle = style;
+                            currentSize = size;
                         }
-                        else if (font != current)
+                        else if (font != current || !style.Equals(currentStyle) || size != currentSize)
                         {
-                            _items.Add(new Item { Font = current, Level = run.Level, Start = itemStart, End = i });
+                            _items.Add(new Item
+                            {
+                                Font = current, Level = run.Level, Start = itemStart, End = i,
+                                Style = currentStyle, FontSize = currentSize,
+                            });
                             current = font;
+                            currentStyle = style;
+                            currentSize = size;
                             itemStart = i;
                         }
-                    }
-                    else if (current == null)
-                    {
-                        current = settings.Fonts.Resolve(cp);
                     }
 
                     i += width;
                 }
                 if (current != null && itemStart < runEnd)
-                    _items.Add(new Item { Font = current, Level = run.Level, Start = itemStart, End = runEnd });
+                    _items.Add(new Item
+                    {
+                        Font = current, Level = run.Level, Start = itemStart, End = runEnd,
+                        Style = currentStyle, FontSize = currentSize,
+                    });
             }
 
             foreach (var item in _items)
@@ -163,15 +206,61 @@ namespace HappyText
                     (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
                     _scratch);
 
-                float scale = settings.FontSize / item.Font.UnitsPerEm;
+                float scale = item.FontSize / item.Font.UnitsPerEm;
+                float tracking = item.Style.LetterSpacingEm * item.FontSize;
                 foreach (var glyph in _scratch)
                 {
                     int cluster = Math.Min(Math.Max(glyph.Cluster, item.Start), item.End - 1);
                     _advances[cluster] += glyph.XAdvance * scale;
                 }
+                if (tracking != 0f)
+                    for (int i = item.Start; i < item.End; i++)
+                        if (_graphemeStart[i]) _advances[i] += tracking;
             }
 
             return paragraphLevel;
+        }
+
+        /// <summary>
+        /// The style at a character, with any named style folded in.
+        ///
+        /// The span list is contiguous and ordered, and itemization walks
+        /// forward, so the last span found is almost always the right one —
+        /// hence the cursor rather than a binary search per character.
+        /// </summary>
+        private TextStyle ResolveStyle(in TextLayoutSettings settings, int index)
+        {
+            var spans = settings.Spans;
+            if (spans == null || spans.Count == 0) return TextStyle.Default;
+
+            if (_spanCursor >= spans.Count || index < spans[_spanCursor].Start) _spanCursor = 0;
+            while (_spanCursor < spans.Count && index >= spans[_spanCursor].End) _spanCursor++;
+            if (_spanCursor >= spans.Count) return TextStyle.Default;
+
+            var style = spans[_spanCursor].Style;
+            // Named styles resolve here rather than in the parser, because the
+            // parser does not know what a style asset contains — and because a
+            // style asset can be edited after the text was parsed.
+            if (style.NamedStyle >= 0 && settings.ResolveNamedStyle != null)
+                style = settings.ResolveNamedStyle(style.NamedStyle, style);
+            return style;
+        }
+
+        private int _spanCursor;
+
+        /// <summary>
+        /// The font for a codepoint under a style: an explicit
+        /// <c>&lt;font&gt;</c> override first, then the stack's own fallback
+        /// walk — asked for bold or italic when the style says so.
+        /// </summary>
+        private static FontData ResolveFont(in TextLayoutSettings settings, in TextStyle style, int codepoint)
+        {
+            if (style.FontOverride >= 0 && settings.ResolveFontOverride != null)
+            {
+                var overridden = settings.ResolveFontOverride(style.FontOverride);
+                if (overridden != null && overridden.IsValid) return overridden;
+            }
+            return settings.Fonts.Resolve(codepoint, style.Bold, style.Italic);
         }
 
         // ------------------------------------------------------------- wrapping
@@ -261,7 +350,7 @@ namespace HappyText
                 int s = Math.Max(item.Start, start);
                 int e = Math.Min(item.End, end);
                 if (s >= e) continue;
-                _lineRuns.Add(ShapeRun(text, settings, result, item.Font, item.Level, s, e));
+                _lineRuns.Add(ShapeRun(text, settings, result, item, s, e));
             }
             if (withEllipsis)
             {
@@ -271,9 +360,11 @@ namespace HappyText
             float ascent = 0f, descent = 0f, gap = 0f;
             foreach (var run in _lineRuns)
             {
-                float scale = settings.FontSize / run.Font.UnitsPerEm;
-                ascent = Math.Max(ascent, run.Font.Ascender * scale);
-                descent = Math.Max(descent, -run.Font.Descender * scale);
+                // Per run, not per label: a <size=200%> word makes its line
+                // taller, and a raised one makes it taller still.
+                float scale = run.FontSize / run.Font.UnitsPerEm;
+                ascent = Math.Max(ascent, run.Font.Ascender * scale + run.BaselineShift);
+                descent = Math.Max(descent, -run.Font.Descender * scale - run.BaselineShift);
                 gap = Math.Max(gap, run.Font.LineGap * scale);
             }
             if (_lineRuns.Count == 0)
@@ -301,7 +392,7 @@ namespace HappyText
             }
 
             float visibleWidth = MeasureRuns(_lineRuns) - TrailingSpaceWidth(text, start, end);
-            if (settings.Alignment == TextAlignment.Justified && !lastInParagraph &&
+            if (AlignmentFor(settings, start) == TextAlignment.Justified && !lastInParagraph &&
                 settings.MaxWidth > 0f && visibleWidth < settings.MaxWidth)
             {
                 Justify(text, settings, result, settings.MaxWidth - visibleWidth);
@@ -341,35 +432,48 @@ namespace HappyText
         }
 
         private TextRun ShapeRun(string text, in TextLayoutSettings settings, TextLayoutResult result,
-            FontData font, byte level, int start, int end)
+            in Item item, int start, int end)
         {
             int glyphStart = result.Glyphs.Count;
-            _shaper.Shape(font, text, start, end - start,
-                (level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
+            _shaper.Shape(item.Font, text, start, end - start,
+                (item.Level & 1) != 0 ? Shaper.Direction.RightToLeft : Shaper.Direction.LeftToRight,
                 result.Glyphs);
 
-            float scale = settings.FontSize / font.UnitsPerEm;
+            float scale = item.FontSize / item.Font.UnitsPerEm;
+            float tracking = item.Style.LetterSpacingEm * item.FontSize;
             float width = 0f;
             for (int i = glyphStart; i < result.Glyphs.Count; i++)
                 width += result.Glyphs[i].XAdvance * scale;
+            if (tracking != 0f) width += tracking * (result.Glyphs.Count - glyphStart);
 
             return new TextRun
             {
-                Font = font,
+                Font = item.Font,
                 GlyphStart = glyphStart,
                 GlyphCount = result.Glyphs.Count - glyphStart,
                 TextStart = start,
                 TextLength = end - start,
                 Width = width,
-                Level = level,
+                Level = item.Level,
+                FontSize = item.FontSize,
+                Style = item.Style,
+                BaselineShift = item.Style.BaselineShiftEm * item.FontSize,
             };
         }
 
         private TextRun ShapeEllipsis(string text, in TextLayoutSettings settings, TextLayoutResult result,
             byte paragraphLevel, int textPosition)
         {
-            var font = settings.Fonts.Resolve(EllipsisText[0]);
-            var run = ShapeRun(EllipsisText, settings, result, font, paragraphLevel, 0, EllipsisText.Length);
+            var item = new Item
+            {
+                Font = settings.Fonts.Resolve(EllipsisText[0]),
+                Level = paragraphLevel,
+                Start = 0,
+                End = EllipsisText.Length,
+                Style = TextStyle.Default,
+                FontSize = settings.FontSize,
+            };
+            var run = ShapeRun(EllipsisText, settings, result, item, 0, EllipsisText.Length);
             run.TextStart = textPosition;
             run.TextLength = 0;
             return run;
@@ -436,7 +540,7 @@ namespace HappyText
             for (int r = 0; r < _lineRuns.Count; r++)
             {
                 var run = _lineRuns[r];
-                float scale = settings.FontSize / run.Font.UnitsPerEm;
+                float scale = run.FontSize / run.Font.UnitsPerEm;
                 int extraUnits = (int)Math.Round(perSpace / scale);
                 float added = 0f;
                 for (int i = run.GlyphStart; i < run.GlyphStart + run.GlyphCount; i++)
@@ -492,7 +596,11 @@ namespace HappyText
             {
                 var line = result.Lines[l];
                 float slack = box - line.Width;
-                float offset = settings.Alignment switch
+                // <align> is a line property, so it is applied here rather than
+                // carried on runs: alignment is the one thing markup changes
+                // that no run needs to know about.
+                var alignment = AlignmentFor(settings, line.TextStart);
+                float offset = alignment switch
                 {
                     TextAlignment.Left => 0f,
                     TextAlignment.Right => slack,
@@ -513,6 +621,19 @@ namespace HappyText
                     result.Runs[r] = run;
                 }
             }
+        }
+
+        private static TextAlignment AlignmentFor(in TextLayoutSettings settings, int textStart)
+        {
+            var alignment = settings.Alignment;
+            var overrides = settings.Alignments;
+            if (overrides == null) return alignment;
+            foreach (var entry in overrides)
+            {
+                if (entry.Start > textStart) break;
+                alignment = entry.Alignment;
+            }
+            return alignment;
         }
 
         private static float LineHeight(FontData font, in TextLayoutSettings settings)

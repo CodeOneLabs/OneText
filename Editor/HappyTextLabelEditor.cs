@@ -16,7 +16,7 @@ namespace HappyText.Editor
     {
         private SerializedProperty _text, _fontAssetProperty, _fallbackFonts, _fontSize;
         private SerializedProperty _alignment, _verticalAlignment, _wrap, _overflow, _lineSpacing;
-        private SerializedProperty _parseLinks, _linkClicked;
+        private SerializedProperty _richText, _linkClicked;
 
         private FontAxis[] _axes;
         private float[] _axisValues;
@@ -36,7 +36,7 @@ namespace HappyText.Editor
             _wrap = serializedObject.FindProperty("_wrap");
             _overflow = serializedObject.FindProperty("_overflow");
             _lineSpacing = serializedObject.FindProperty("_lineSpacing");
-            _parseLinks = serializedObject.FindProperty("_parseLinks");
+            _richText = serializedObject.FindProperty("_richText");
             _linkClicked = serializedObject.FindProperty("_linkClicked");
             _axes = null;
         }
@@ -81,8 +81,8 @@ namespace HappyText.Editor
 
             EditorGUILayout.Space(4f);
             EditorGUILayout.LabelField("Interaction", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(_parseLinks, new GUIContent("Parse <link> tags"));
-            if (_parseLinks.boolValue)
+            EditorGUILayout.PropertyField(_richText, new GUIContent("Rich text"));
+            if (_richText.boolValue)
             {
                 EditorGUILayout.PropertyField(_linkClicked, new GUIContent("On link clicked"));
                 DrawLinkSummary();

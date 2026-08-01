@@ -71,6 +71,30 @@ namespace HappyText
         /// </summary>
         public byte BaseDirection;
 
+        /// <summary>
+        /// Style spans over the text, from <see cref="RichTextParser"/>. Null
+        /// means one default style throughout, which is the plain-text path and
+        /// costs nothing extra.
+        /// </summary>
+        public System.Collections.Generic.IReadOnlyList<TextStyleSpan> Spans;
+
+        /// <summary>
+        /// Per-paragraph alignment overrides from <c>&lt;align&gt;</c>, or null.
+        /// </summary>
+        public System.Collections.Generic.IReadOnlyList<(int Start, TextAlignment Alignment)> Alignments;
+
+        /// <summary>
+        /// Resolves a <c>&lt;font=…&gt;</c> index to a font, or null. Markup
+        /// names a font; only the frontend knows what that name means.
+        /// </summary>
+        public System.Func<int, FontData> ResolveFontOverride;
+
+        /// <summary>
+        /// Applies a named style (<c>&lt;style=…&gt;</c>) on top of the style
+        /// markup built, before the run is measured. Null leaves them inert.
+        /// </summary>
+        public System.Func<int, TextStyle, TextStyle> ResolveNamedStyle;
+
         public static TextLayoutSettings Default(FontStack fonts, float fontSize) =>
             new TextLayoutSettings
             {
@@ -83,8 +107,13 @@ namespace HappyText
     }
 
     /// <summary>
-    /// A maximal stretch of glyphs sharing one font and one bidi level,
-    /// already placed on its line.
+    /// A maximal stretch of glyphs sharing one font, one bidi level and one
+    /// style, already placed on its line.
+    ///
+    /// Style joined font and level as a reason to end a run when markup
+    /// arrived: a run is the unit that shapes together, measures together and
+    /// draws with one colour, and none of those survive a size change halfway
+    /// through.
     /// </summary>
     public struct TextRun
     {
@@ -107,6 +136,19 @@ namespace HappyText
 
         /// <summary>Resolved bidi embedding level; odd means right-to-left.</summary>
         public byte Level;
+
+        /// <summary>
+        /// Em size this run was shaped and measured at — the label's size with
+        /// the run's style applied, not the label's size. Everything that
+        /// converts font units to render units for this run uses it.
+        /// </summary>
+        public float FontSize;
+
+        /// <summary>The style in force over the run, as markup left it.</summary>
+        public TextStyle Style;
+
+        /// <summary>Baseline offset in render units, positive up.</summary>
+        public float BaselineShift;
 
         public bool IsRightToLeft => (Level & 1) != 0;
     }
