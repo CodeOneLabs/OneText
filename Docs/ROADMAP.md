@@ -356,10 +356,13 @@ are strongest on.
    formatters for it in every project. Ships as a formatting utility *and*
    a markup tag: `사과<josa=을>` resolves to 를 at parse time by reading
    the grapheme before it — which means it works on runtime-interpolated
-   strings with no C# call, inside the same pipeline as every other tag —
-   and it knows the ㄹ exception for (으)로. A day of work that tells
-   Korean developers the engine ships in their language, not just their
-   script.
+   strings with no C# call, inside the same pipeline as every other tag.
+   Either member of a pair is accepted and both resolve to the correct
+   one — `<josa=을>` and `<josa=를>` are the same tag, likewise 은/는,
+   이/가, 과/와, 아/야 — so nobody has to remember which spelling the
+   engine wants, and it knows the ㄹ exception for (으)로. A day of work
+   that tells Korean developers the engine ships in their language, not
+   just their script.
 
 ## M11 — The Hub
 
