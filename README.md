@@ -44,7 +44,13 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M3 | Unicode algorithms: BiDi, line breaking, segmentation (UAX #9/#14/#29) — **done**, validated against the full UCD conformance suites |
 | M4 | Layout, alignment, font stacks & fallback, variable fonts — **done** |
 | M5 | uGUI component polish: input field, links/click events, inspector UX — **done** |
-| M6 | Rich text markup, style system, emoji |
+| M6 | Atlas at scale: adaptive tiles, defragmentation, prewarm charsets, configurable budget |
+| M7 | Rich text markup, style system, inline sprites & emoji |
+| M8 | Platform natives: Windows/Linux/Android/iOS, WebGL (HarfBuzz to wasm) |
+| M9 | MSDF rendering (sharp junction corners) |
+
+See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the reasoning and the measurements
+behind each of these.
 
 ## Requirements
 
