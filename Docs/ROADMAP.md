@@ -429,7 +429,28 @@ What lands here:
   extension point for the community and for dialogue-system integrations
   (Naninovel, Pixel Crushers-style adapters).
 
-## Font subsetting
+## Font subsetting — **done**
+
+A P/Invoke binding and a report, as predicted: `CharsetRecorder` already
+collected the input and the bundled HarfBuzz already contained the subsetter.
+Measured on the test faces — Noto Sans 2001 KB to 10 KB for fifteen
+codepoints, Noto Sans Arabic 824 KB to 27 KB for thirteen.
+
+The layout tables are the whole test. `SubsetTests` shapes a sentence against
+the full face and against the subset and requires identical glyph counts,
+advances and mark offsets — Latin ligatures, Arabic joining forms and Hangul —
+because a subsetter that renumbers glyphs without rewriting GSUB and GPOS
+produces text that is present and completely wrong to a reader, in the one
+language nobody on the team reads. It also checks a variable font keeps its
+axes, since flattening one would make `<b>` silently stop working.
+
+Subsetting to nothing is refused rather than producing a font that draws
+nothing, and the API is a static call with a report — the import-time asset
+option that would put it in front of users is not built, which is the honest
+place to leave it until someone has a project to try it on.
+
+The original plan follows.
+
 
 Compression got a 55 MB Korean face down to 12 MB in the build (brotli, 21.6 %
 of the original). Subsetting is the bigger lever on the same number: a game

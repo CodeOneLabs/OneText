@@ -98,6 +98,37 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_subset_input_destroy(IntPtr input);
 
+        /// <summary>The set of Unicode codepoints to keep. Owned by the input.</summary>
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_subset_input_unicode_set(IntPtr input);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_subset_input_get_flags(IntPtr input);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_subset_input_set_flags(IntPtr input, uint flags);
+
+        /// <summary>Returns a new face; destroy it with hb_face_destroy.</summary>
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_subset_or_fail(IntPtr source, IntPtr input);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_face_reference_blob(IntPtr face);
+
+        // --- sets ---
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern IntPtr hb_set_create();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_set_destroy(IntPtr set);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_set_add(IntPtr set, uint codepoint);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void hb_set_add_range(IntPtr set, uint first, uint last);
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int hb_face_is_immutable(IntPtr face);
 
