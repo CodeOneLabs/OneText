@@ -480,6 +480,7 @@ namespace HappyText.UGUI
         private static readonly Vector4 s_UnusedSample = new Vector4(0f, 0f, -1f, 0f);
         private readonly List<GlyphClusters.Cluster> _clusters = new List<GlyphClusters.Cluster>();
         private readonly List<PositionedGlyph> _positioned = new List<PositionedGlyph>();
+        private long _meshHeapMark;
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
@@ -498,9 +499,16 @@ namespace HappyText.UGUI
             if (string.IsNullOrEmpty(_text) || !EnsureNativeState()) return;
 
             long layoutStartedAt = AtlasDiagnostics.Now;
+            long heapBefore = AtlasDiagnostics.Heap;
             EnsureLayout();
             AtlasDiagnostics.Add(ref AtlasDiagnostics.LayoutTicks, layoutStartedAt);
-            if (AtlasDiagnostics.Enabled) AtlasDiagnostics.LayoutCount++;
+            if (AtlasDiagnostics.Enabled)
+            {
+                AtlasDiagnostics.LayoutCount++;
+                long afterLayout = AtlasDiagnostics.Heap;
+                if (afterLayout > heapBefore) AtlasDiagnostics.LayoutBytes += afterLayout - heapBefore;
+                _meshHeapMark = afterLayout;
+            }
 
             int ppem = GlyphAtlas.QuantizePixelsPerEm(_fontSize);
             var color32 = (Color32)color;
@@ -553,6 +561,12 @@ namespace HappyText.UGUI
                         loc.UvRect, loc.Layer, color32);
                     AtlasDiagnostics.Add(ref AtlasDiagnostics.EmitTicks, emitStartedAt);
                 }
+            }
+
+            if (AtlasDiagnostics.Enabled)
+            {
+                long afterMesh = AtlasDiagnostics.Heap;
+                if (afterMesh > _meshHeapMark) AtlasDiagnostics.MeshBytes += afterMesh - _meshHeapMark;
             }
 
             // One upload per frame for the whole canvas, not one per label.

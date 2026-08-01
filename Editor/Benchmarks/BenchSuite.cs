@@ -71,6 +71,34 @@ namespace HappyText.Benchmarks
         }
 
         /// <summary>
+        /// The same breakdown for the scenario that allocates most: 200 labels
+        /// rebuilding every frame, where any per-label cost is multiplied.
+        /// </summary>
+        public static void BreakdownWorldSpace()
+        {
+            const int frames = 600;
+            AtlasDiagnostics.Reset();
+            AtlasDiagnostics.Enabled = true;
+            var previousFilter = UnityEngine.Debug.unityLogger.filterLogType;
+            UnityEngine.Debug.unityLogger.filterLogType = LogType.Assert;
+
+            BenchRun run;
+            try
+            {
+                run = BenchScenarios.WorldSpaceLabels(new HappyTextSubject(
+                    new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true), frames);
+            }
+            finally
+            {
+                UnityEngine.Debug.unityLogger.filterLogType = previousFilter;
+                AtlasDiagnostics.Enabled = false;
+            }
+
+            Debug.Log($"[breakdown] C3 over {frames} frames: median {run.Median * 1000:F0} us, " +
+                $"p99 {run.P99 * 1000:F0} us\n[breakdown] {AtlasDiagnostics.Report(frames)}");
+        }
+
+        /// <summary>
         /// Times the same glyphs rasterized inline and through the job
         /// scheduler, so the fixed cost of scheduling can be separated from the
         /// distance-field work itself.

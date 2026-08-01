@@ -53,8 +53,8 @@ namespace HappyText.Unicode
             }
             cpStarts.Add(end); // sentinel: end offset of the last codepoint
 
-            var levels = new byte[cps.Count];
-            var removed = new bool[cps.Count];
+            var levels = Scratch(ref t_levels, cps.Count);
+            var removed = Scratch(ref t_removed, cps.Count);
             var visual = t_visual ??= new List<int>();
             byte para = BidiAlgorithm.Resolve(cps, paragraphDirection, levels, removed, visual);
 
@@ -77,6 +77,18 @@ namespace HappyText.Unicode
             }
 
             return para;
+        }
+
+        [System.ThreadStatic] private static byte[] t_levels;
+        [System.ThreadStatic] private static bool[] t_removed;
+
+        // Reused across calls: one layout pass asks for runs once per label.
+        private static T[] Scratch<T>(ref T[] array, int length)
+        {
+            if (array == null || array.Length < length)
+                array = new T[UnityEngine.Mathf.NextPowerOfTwo(UnityEngine.Mathf.Max(length, 32))];
+            else System.Array.Clear(array, 0, length);
+            return array;
         }
 
         [System.ThreadStatic] private static List<int> t_cps;
@@ -108,8 +120,8 @@ namespace HappyText.Unicode
             }
             cpStarts.Add(text.Length); // sentinel: end offset of last codepoint
 
-            var levels = new byte[cps.Count];
-            var removed = new bool[cps.Count];
+            var levels = Scratch(ref t_levels, cps.Count);
+            var removed = Scratch(ref t_removed, cps.Count);
             var visual = t_visual ??= new List<int>();
             byte para = BidiAlgorithm.Resolve(cps, paragraphDirection, levels, removed, visual);
 

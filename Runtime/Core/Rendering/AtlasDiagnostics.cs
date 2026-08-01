@@ -17,6 +17,14 @@ namespace HappyText
         public static long RebuildTicks, RebuildCount;
         public static long LayoutTicks, LayoutCount;
         public static long SplitTicks, LookupTicks, EmitTicks;
+        public static long LayoutBytes, MeshBytes;
+
+        /// <summary>
+        /// Managed heap right now. Only meaningful summed over many frames —
+        /// a collection inside the window hides allocations — but that is
+        /// enough to say which half of a rebuild is doing the allocating.
+        /// </summary>
+        public static long Heap => Enabled ? System.GC.GetTotalMemory(false) : 0L;
         public static long OutlineTicks, OutlineCount;
         public static long RasterizeTicks, RasterizeCount, RasterizedPixels, DispatchCount;
         public static long UploadTicks, UploadCount, UploadedTiles;
@@ -35,6 +43,7 @@ namespace HappyText
             RebuildTicks = RebuildCount = 0;
             LayoutTicks = LayoutCount = 0;
             SplitTicks = LookupTicks = EmitTicks = 0;
+            LayoutBytes = MeshBytes = 0;
             OutlineTicks = OutlineCount = 0;
             RasterizeTicks = RasterizeCount = RasterizedPixels = DispatchCount = 0;
             UploadTicks = UploadCount = UploadedTiles = 0;
@@ -54,6 +63,7 @@ namespace HappyText
                 $"split {perFrame(SplitTicks) * 1000:F0} us/frame, " +
                 $"lookup {perFrame(LookupTicks) * 1000:F0} us/frame, " +
                 $"emit {perFrame(EmitTicks) * 1000:F0} us/frame; " +
+                $"alloc layout {LayoutBytes / 1024:n0} KB, mesh {MeshBytes / 1024:n0} KB; " +
                 $"outline {Ms(OutlineTicks):F1} ms total ({perFrame(OutlineTicks) * 1000:F0} us/frame, " +
                 $"{OutlineCount:n0} glyphs); " +
                 $"rasterize {Ms(RasterizeTicks):F1} ms ({perFrame(RasterizeTicks) * 1000:F0} us/frame, " +

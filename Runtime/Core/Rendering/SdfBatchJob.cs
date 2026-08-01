@@ -39,6 +39,9 @@ namespace HappyText
         [ReadOnly] public NativeArray<SdfTileDesc> Tiles;
         [ReadOnly] public NativeArray<int> TileEnds;   // exclusive prefix sums of texel counts
 
+        /// <summary>Tiles actually in this batch; the buffers are pooled and may be longer.</summary>
+        public int TileCount;
+
         public float SpreadPixels;
         public bool Cull;
 
@@ -133,7 +136,7 @@ namespace HappyText
 
         private int FindTile(int texel)
         {
-            int lo = 0, hi = TileEnds.Length - 1;
+            int lo = 0, hi = TileCount - 1;
             while (lo < hi)
             {
                 int mid = (lo + hi) >> 1;

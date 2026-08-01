@@ -25,6 +25,11 @@ namespace HappyText
         /// Hangul tile spent about 132 ns per texel against 34 ns for a tile
         /// five times larger, and the difference is all fixed overhead. Every
         /// tile a frame needs therefore goes up together.
+        ///
+        /// Every buffer here is reused between calls, including the one the
+        /// results point into: a text system that allocates per frame hands the
+        /// player a collection pause eventually, and the tile pixels are read
+        /// by the atlas immediately and never held.
         /// </summary>
         public static void RasterizeBatch(IReadOnlyList<RasterizeRequest> requests,
             List<RasterizedGlyph> results)
@@ -35,8 +40,7 @@ namespace HappyText
             long startedAt = AtlasDiagnostics.Now;
 
             int totalPoints = 0, totalContours = 0, totalTexels = 0;
-            var descs = new List<SdfTileDesc>(requests.Count);
-            var origins = new List<Vector2>(requests.Count);
+            s_descs.Clear();
 
             // First pass: size everything and lay out the tiles.
             foreach (var request in requests)
@@ -59,8 +63,7 @@ namespace HappyText
                 if (points == 0)
                 {
                     results.Add(new RasterizedGlyph { IsEmpty = true });
-                    descs.Add(default);
-                    origins.Add(Vector2.zero);
+                    s_descs.Add(default);
                     continue;
                 }
 
@@ -71,7 +74,7 @@ namespace HappyText
                     Mathf.CeilToInt((max.y - min.y) * request.PixelsPerUnit) + 2 * Padding);
                 var origin = min - new Vector2(Padding, Padding) * unitsPerPixel;
 
-                descs.Add(new SdfTileDesc
+                s_descs.Add(new SdfTileDesc
                 {
                     ContourStart = totalContours,
                     ContourCount = contours,
@@ -81,7 +84,6 @@ namespace HappyText
                     OriginUnits = new float2(origin.x, origin.y),
                     UnitsPerPixel = unitsPerPixel,
                 });
-                origins.Add(origin);
                 results.Add(new RasterizedGlyph
                 {
                     Width = width,
@@ -101,32 +103,25 @@ namespace HappyText
                 return;
             }
 
-            var pointArray = new NativeArray<float2>(totalPoints, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var ranges = new NativeArray<int2>(totalContours, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var groupArray = new NativeArray<int>(totalContours, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var bounds = new NativeArray<float4>(totalContours, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var tiles = new NativeArray<SdfTileDesc>(descs.Count, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var tileEnds = new NativeArray<int>(descs.Count, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
-            var output = new NativeArray<byte>(totalTexels, Allocator.TempJob,
-                NativeArrayOptions.UninitializedMemory);
+            Grow(ref s_points, totalPoints);
+            Grow(ref s_ranges, totalContours);
+            Grow(ref s_groups, totalContours);
+            Grow(ref s_bounds, totalContours);
+            Grow(ref s_tiles, s_descs.Count);
+            Grow(ref s_tileEnds, s_descs.Count);
+            Grow(ref s_output, totalTexels);
 
             int pi = 0, ci = 0, texelEnd = 0;
             for (int r = 0; r < requests.Count; r++)
             {
                 var request = requests[r];
-                var desc = descs[r];
+                var desc = s_descs[r];
                 for (int k = 0; k < request.Contours.Count; k++)
                 {
                     var contour = request.Contours[k];
                     if (contour.Count < 2) continue;
-                    groupArray[ci] = request.Groups?[k] ?? 0;
-                    ranges[ci] = new int2(pi, contour.Count);
+                    s_groups[ci] = request.Groups?[k] ?? 0;
+                    s_ranges[ci] = new int2(pi, contour.Count);
 
                     var lo = new Vector2(float.MaxValue, float.MaxValue);
                     var hi = new Vector2(float.MinValue, float.MinValue);
@@ -134,47 +129,45 @@ namespace HappyText
                     {
                         lo = Vector2.Min(lo, p);
                         hi = Vector2.Max(hi, p);
-                        pointArray[pi++] = new float2(p.x, p.y);
+                        s_points[pi++] = new float2(p.x, p.y);
                     }
-                    bounds[ci++] = new float4(lo.x, lo.y, hi.x, hi.y);
+                    s_bounds[ci++] = new float4(lo.x, lo.y, hi.x, hi.y);
                 }
 
-                tiles[r] = desc;
+                s_tiles[r] = desc;
                 texelEnd += desc.Width * desc.Height;
-                tileEnds[r] = texelEnd;
+                s_tileEnds[r] = texelEnd;
             }
 
             var job = new SdfBatchJob
             {
-                Points = pointArray,
-                ContourRanges = ranges,
-                ContourGroups = groupArray,
-                ContourBounds = bounds,
-                Tiles = tiles,
-                TileEnds = tileEnds,
+                Points = s_points,
+                ContourRanges = s_ranges,
+                ContourGroups = s_groups,
+                ContourBounds = s_bounds,
+                Tiles = s_tiles,
+                TileEnds = s_tileEnds,
+                TileCount = s_descs.Count,
                 SpreadPixels = SpreadPixels,
                 Cull = Cull,
-                Output = output,
+                Output = s_output,
             };
             job.Schedule(totalTexels, 128).Complete();
+
+            // One copy for the whole batch into one reused buffer; the results
+            // index into it rather than owning an array each.
+            if (s_pixels.Length < totalTexels)
+                s_pixels = new byte[Mathf.NextPowerOfTwo(totalTexels)];
+            NativeArray<byte>.Copy(s_output, 0, s_pixels, 0, totalTexels);
 
             for (int r = 0; r < results.Count; r++)
             {
                 var result = results[r];
                 if (result.IsEmpty) continue;
-                int count = result.Width * result.Height;
-                result.Pixels = new byte[count];
-                NativeArray<byte>.Copy(output, descs[r].OutputStart, result.Pixels, 0, count);
+                result.Pixels = s_pixels;
+                result.PixelStart = s_descs[r].OutputStart;
                 results[r] = result;
             }
-
-            pointArray.Dispose();
-            ranges.Dispose();
-            groupArray.Dispose();
-            bounds.Dispose();
-            tiles.Dispose();
-            tileEnds.Dispose();
-            output.Dispose();
 
             AtlasDiagnostics.Add(ref AtlasDiagnostics.RasterizeTicks, startedAt);
             if (AtlasDiagnostics.Enabled)
@@ -184,5 +177,63 @@ namespace HappyText
                 AtlasDiagnostics.RasterizedPixels += totalTexels;
             }
         }
+
+        // ------------------------------------------------------------ buffers
+
+        private static readonly List<SdfTileDesc> s_descs = new List<SdfTileDesc>();
+        private static byte[] s_pixels = System.Array.Empty<byte>();
+
+        private static NativeArray<float2> s_points;
+        private static NativeArray<int2> s_ranges;
+        private static NativeArray<int> s_groups;
+        private static NativeArray<float4> s_bounds;
+        private static NativeArray<SdfTileDesc> s_tiles;
+        private static NativeArray<int> s_tileEnds;
+        private static NativeArray<byte> s_output;
+
+        /// <summary>
+        /// Grows a persistent buffer to at least <paramref name="needed"/>,
+        /// rounded up so a slowly growing frame stops reallocating. Buffers are
+        /// never shrunk: the high-water mark of one scene is a fair guess at
+        /// the next one's.
+        /// </summary>
+        private static void Grow<T>(ref NativeArray<T> array, int needed) where T : struct
+        {
+            if (array.IsCreated && array.Length >= needed) return;
+            if (array.IsCreated) array.Dispose();
+            array = new NativeArray<T>(Mathf.NextPowerOfTwo(Mathf.Max(needed, 64)),
+                Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        }
+
+        /// <summary>
+        /// Frees the persistent buffers. Called on domain reload and on quit;
+        /// public because a host that tears the engine down itself may want it.
+        /// </summary>
+        public static void ReleaseBuffers()
+        {
+            Release(ref s_points);
+            Release(ref s_ranges);
+            Release(ref s_groups);
+            Release(ref s_bounds);
+            Release(ref s_tiles);
+            Release(ref s_tileEnds);
+            Release(ref s_output);
+            s_pixels = System.Array.Empty<byte>();
+        }
+
+        private static void Release<T>(ref NativeArray<T> array) where T : struct
+        {
+            if (array.IsCreated) array.Dispose();
+            array = default;
+        }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void ReleaseOnAssemblyReload() =>
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleaseBuffers;
+#endif
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ReleaseOnQuit() => Application.quitting += ReleaseBuffers;
     }
 }

@@ -14,7 +14,35 @@ namespace HappyText
     {
         public readonly List<List<Vector2>> Contours = new List<List<Vector2>>();
 
-        public void Clear() => Contours.Clear();
+        // Cleared outlines hand their point lists back rather than dropping
+        // them: extraction runs once per glyph per frame in a churning atlas,
+        // and a contour list per contour is the kind of allocation that only
+        // shows up as a collection pause much later.
+        private readonly List<List<Vector2>> _spare = new List<List<Vector2>>();
+
+        /// <summary>Starts a contour, reusing a retired point list if there is one.</summary>
+        public List<Vector2> BeginContour()
+        {
+            List<Vector2> contour;
+            if (_spare.Count > 0)
+            {
+                contour = _spare[_spare.Count - 1];
+                _spare.RemoveAt(_spare.Count - 1);
+                contour.Clear();
+            }
+            else
+            {
+                contour = new List<Vector2>();
+            }
+            Contours.Add(contour);
+            return contour;
+        }
+
+        public void Clear()
+        {
+            foreach (var contour in Contours) _spare.Add(contour);
+            Contours.Clear();
+        }
     }
 
     /// <summary>
@@ -118,8 +146,7 @@ namespace HappyText
         [MonoPInvokeCallback(typeof(HarfBuzzApi.DrawMoveToFunc))]
         private static void MoveTo(IntPtr d, IntPtr dd, IntPtr st, float x, float y, IntPtr u)
         {
-            _contour = new List<Vector2>();
-            _current.Contours.Add(_contour);
+            _contour = _current.BeginContour();
             _pen = new Vector2(x, y);
             _contour.Add(_pen);
         }

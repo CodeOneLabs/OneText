@@ -39,8 +39,11 @@ namespace HappyText.Tests
                     float pixelsPerUnit = ppem / (float)font.UnitsPerEm;
                     foreach (var glyph in glyphs)
                     {
+                        // Copied out on the spot: the rasterizer's buffer is
+                        // reused by the very next call.
                         GlyphRasterizer.Cull = false;
                         var naive = GlyphRasterizer.Rasterize(font, glyph.GlyphId, pixelsPerUnit);
+                        var naivePixels = naive.IsEmpty ? null : naive.CopyPixels();
                         GlyphRasterizer.Cull = true;
                         var culled = GlyphRasterizer.Rasterize(font, glyph.GlyphId, pixelsPerUnit);
 
@@ -48,7 +51,7 @@ namespace HappyText.Tests
                         if (naive.IsEmpty) continue;
                         Assert.AreEqual(naive.Width, culled.Width);
                         Assert.AreEqual(naive.Height, culled.Height);
-                        CollectionAssert.AreEqual(naive.Pixels, culled.Pixels,
+                        CollectionAssert.AreEqual(naivePixels, culled.CopyPixels(),
                             $"glyph {glyph.GlyphId} at {ppem}ppem differs with culling on");
                     }
                 }

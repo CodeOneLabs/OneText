@@ -47,15 +47,15 @@ per cell, chosen by p99.
 
 | Scenario | System | Median ms | p99 ms | Max ms | Draw groups | Texture | Coverage |
 |---|---|---|---|---|---|---|---|
-| C2 | HappyText 4 MB | **0.220** | **0.496** | 1.23 | **1** | 4 MB | full |
-| C2 | HappyText 16 MB | 0.208 | 0.473 | 0.61 | 1 | 16 MB | full |
+| C2 | HappyText 4 MB | **0.206** | **0.476** | 0.63 | **1** | 4 MB | full |
+| C2 | HappyText 16 MB | 0.204 | 0.490 | 2.48 | 1 | 16 MB | full |
 | C2 | TMP dynamic 1024² | 0.648 | 10.369 | 12.75 | 6 | 9 MB → grows | full |
 | C2 | TMP dynamic 2048² +prewarm | 3.714 | 16.021 | 24.53 | 2 | 20 MB → grows | full |
 | C2 | TMP static 1024² | 0.096 | 0.176 | 0.28 | 2 | 3 MB | **60 %** |
-| C1 | HappyText 4 MB | 0.436 | 1.502 | 6.84 | **1** | 4 MB | full |
+| C1 | HappyText 4 MB | **0.381** | 1.332 | 6.42 | **1** | 4 MB | full |
 | C1 | TMP dynamic 1024² | 0.466 | 14.905 | **352.5** | 5 | 4 MB → grows | full |
 | C1 | TMP static 1024² | 0.526 | 0.920 | 2.49 | 8 | 3 MB | full |
-| C3 | HappyText 4 MB | 0.689 | 0.802 | 0.85 | **1** | 4 MB | full |
+| C3 | HappyText 4 MB | **0.602** | **0.725** | 0.90 | **1** | 4 MB | full |
 | C3 | TMP dynamic 1024² | 0.635 | 0.812 | 3.89 | 3 | 2 MB → grows | full |
 | C3 | TMP static 1024² | 0.629 | 0.757 | 0.81 | 5 | 3 MB | full |
 
@@ -85,18 +85,23 @@ through the Inspector).
 
 | Scenario | System | Median ms | p99 ms | Max ms | Draw groups | Alloc/frame | Texture |
 |---|---|---|---|---|---|---|---|
-| C2 | HappyText 4 MB | **0.224** | **0.500** | 3.04 | 1 | 10.6 KB | 4 MB fixed |
-| C2 | UniText 1024² | 0.256 | 0.684 | 1.15 | 1 | **1.3 KB** | 9 MB → grows |
+| C2 | HappyText 4 MB | **0.206** | **0.476** | 0.63 | 1 | **1.2 KB** | 4 MB fixed |
+| C2 | UniText 1024² | 0.256 | 0.684 | 1.15 | 1 | 1.3 KB | 9 MB → grows |
 | C2 | TMP dynamic 1024² | 0.587 | 10.101 | 11.09 | 6 | 40.0 KB | 11 MB → grows |
-| C1 | HappyText 4 MB | **0.435** | 1.432 | 6.71 | 1 | 20.2 KB | 4 MB fixed |
-| C1 | UniText 1024² | 0.506 | **1.237** | **3.05** | 1 | **1.7 KB** | 4 MB → grows |
+| C1 | HappyText 4 MB | **0.381** | 1.332 | 6.42 | 1 | **1.1 KB** | 4 MB fixed |
+| C1 | UniText 1024² | 0.506 | 1.237 | **3.05** | 1 | 1.7 KB | 4 MB → grows |
 | C1 | TMP dynamic 1024² | 0.455 | 14.892 | 347.31 | 5 | 18.0 KB | 4 MB → grows |
-| C3 | HappyText 4 MB | **0.712** | **0.964** | 3.90 | 1 | 38.1 KB | 4 MB fixed |
-| C3 | UniText 1024² | 0.997 | 1.080 | **1.11** | 1 | **1.6 KB** | 2 MB → grows |
+| C3 | HappyText 4 MB | **0.602** | **0.725** | 0.90 | 1 | **0.9 KB** | 4 MB fixed |
+| C3 | UniText 1024² | 0.997 | 1.080 | 1.11 | 1 | 1.6 KB | 2 MB → grows |
 | C3 | TMP dynamic 1024² | 0.627 | 0.729 | 0.79 | 3 | 1.6 KB | 3 MB → grows |
 
 All three draw the same characters — 78 % in C2 is the system CJK font's own
 coverage of the mixed corpus, identical for every system.
+
+The HappyText rows are a later run on the same machine, harness and scenarios:
+this comparison is what prompted the allocation work below, and the numbers
+that provoked it (10.6 / 20.2 / 38.1 KB a frame) would be misleading to leave
+standing as current.
 
 This is a close race, and the "3–21×" figure is not mysterious once the
 comparison is stated: **we reproduce that whole range ourselves against TMP
@@ -105,12 +110,14 @@ which TMP configuration to stand next to. It is a fact about TMP's dynamic
 atlas, not a fact about any particular engine.
 
 Against UniText specifically: HappyText is ahead at the median in all three
-scenarios (1.1×, 1.2×, 1.4×) and at p99 in two of three; UniText is ahead on
-worst-frame in all three, and decisively ahead on allocation — 1–2 KB a frame
-against our 10–38 KB, which is our clearest loss in this table and the next
-thing worth fixing. Both hold one material+texture pair. UniText's atlas grows
-with the charset (9 MB in C2 and climbing); HappyText's stays at the budget it
-was given.
+scenarios (1.2×, 1.3×, 1.7×) and at p99 in two of three. UniText is still ahead
+on the worst single frame everywhere — its glyph baking is native and threaded,
+so it has no equivalent of our 6.4 ms language-switch frame in C1, and that is
+the next thing to fix. Allocation was our clearest loss in the first version of
+this table at 10–38 KB a frame; it is now 0.9–1.2 KB, slightly under UniText's
+1.3–1.7 KB. Both hold one material+texture pair. UniText's atlas grows with the
+charset (9 MB in C2 and climbing); HappyText's stays at the budget it was
+given.
 
 ## What the numbers say
 

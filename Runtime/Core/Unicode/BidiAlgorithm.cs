@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace HappyText.Unicode
 {
@@ -36,15 +37,39 @@ namespace HappyText.Unicode
             byte[] levels, bool[] removed, List<int> visualOrder)
         {
             int n = codepoints.Count;
-            var types = new BidiClass[n];
-            var orig = new BidiClass[n];
+            var types = Scratch(ref s_types, n);
+            var orig = Scratch(ref s_orig, n);
+            bool plain = true;
             for (int i = 0; i < n; i++)
-                orig[i] = types[i] = BidiData.GetClass(codepoints[i]);
+            {
+                var cls = BidiData.GetClass(codepoints[i]);
+                orig[i] = types[i] = cls;
+                plain &= !IsDirectionallyHard(cls);
+            }
 
             // P2/P3
             byte para = paragraphDirection == AutoDirection
                 ? (byte)(FirstStrong(orig, 0, n) == 1 ? 1 : 0)
                 : paragraphDirection;
+
+            // Text with nothing right-to-left in it, in a left-to-right
+            // paragraph, resolves to level 0 everywhere, and the algorithm
+            // below is an expensive way to write that down. Without R, AL or
+            // AN there are no odd levels and I1 never lifts a number to level
+            // 2 (W7 turns every EN into L first), so the whole resolution is a
+            // constant. Latin, CJK, digits and punctuation — most game text —
+            // take this path and allocate nothing.
+            if (plain && para == 0)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    levels[i] = 0;
+                    removed[i] = false;
+                }
+                visualOrder.Clear();
+                for (int i = 0; i < n; i++) visualOrder.Add(i);
+                return 0;
+            }
 
             // X1-X8
             var stack = new List<Status> { new Status { Level = para, Override = NoOverride } };
@@ -138,7 +163,7 @@ namespace HappyText.Unicode
 
             // Embedding levels after the X phase; sos/eos and I-rule parity
             // must not observe I1/I2 adjustments made to earlier sequences.
-            var xlevels = new byte[n];
+            var xlevels = Scratch(ref s_xlevels, n);
             System.Array.Copy(levels, xlevels, n);
 
             // X10 / BD13: isolating run sequences
@@ -444,6 +469,48 @@ namespace HappyText.Unicode
             odd ? (current + 1) | 1 : (current + 2) & ~1;
 
         private static BidiClass DirOf(int level) => (level & 1) != 0 ? BidiClass.R : BidiClass.L;
+
+        /// <summary>
+        /// True for a class whose presence means the full resolution has to
+        /// run: anything right-to-left, Arabic numbers (which take level 2
+        /// even beside Latin), and the explicit embedding and isolate controls.
+        /// </summary>
+        private static bool IsDirectionallyHard(BidiClass cls)
+        {
+            switch (cls)
+            {
+                case BidiClass.R:
+                case BidiClass.AL:
+                case BidiClass.AN:
+                case BidiClass.BN:
+                case BidiClass.LRE:
+                case BidiClass.RLE:
+                case BidiClass.LRO:
+                case BidiClass.RLO:
+                case BidiClass.PDF:
+                case BidiClass.LRI:
+                case BidiClass.RLI:
+                case BidiClass.FSI:
+                case BidiClass.PDI:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // Per-call scratch, reused: laying out a screen of labels calls this
+        // once per label per frame, and three arrays each time is a collection
+        // pause waiting to happen.
+        [System.ThreadStatic] private static BidiClass[] s_types;
+        [System.ThreadStatic] private static BidiClass[] s_orig;
+        [System.ThreadStatic] private static byte[] s_xlevels;
+
+        private static T[] Scratch<T>(ref T[] array, int length)
+        {
+            if (array == null || array.Length < length)
+                array = new T[Mathf.NextPowerOfTwo(Mathf.Max(length, 32))];
+            return array;
+        }
 
         private static bool IsIsolateInitiator(BidiClass t) =>
             t == BidiClass.LRI || t == BidiClass.RLI || t == BidiClass.FSI;

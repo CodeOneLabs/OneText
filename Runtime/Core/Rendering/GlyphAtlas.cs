@@ -880,7 +880,7 @@ namespace HappyText
             // upload it feeds.
             for (int row = 0; row < raster.Height; row++)
             {
-                NativeArray<byte>.Copy(raster.Pixels, row * raster.Width,
+                NativeArray<byte>.Copy(raster.Pixels, raster.PixelStart + row * raster.Width,
                     dst, (y + row) * _textureSize + x, raster.Width);
             }
             AtlasDiagnostics.Add(ref AtlasDiagnostics.CopyTicks, copyStart);

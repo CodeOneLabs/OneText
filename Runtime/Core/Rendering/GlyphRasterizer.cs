@@ -13,11 +13,28 @@ namespace HappyText
     /// </summary>
     public struct RasterizedGlyph
     {
-        public byte[] Pixels;        // Width * Height, R8 SDF
+        /// <summary>
+        /// R8 SDF texels, <see cref="Width"/> * <see cref="Height"/> of them
+        /// starting at <see cref="PixelStart"/>.
+        ///
+        /// The array belongs to the rasterizer and holds the whole batch; it
+        /// stays valid only until the next call. Anything that needs to keep
+        /// the tile takes a copy with <see cref="CopyPixels"/>.
+        /// </summary>
+        public byte[] Pixels;
+        public int PixelStart;
         public int Width, Height;
         public Vector2 OriginUnits;  // glyph-space position of the tile's bottom-left
         public float UnitsPerPixel;
         public bool IsEmpty;         // no contours (space etc.)
+
+        /// <summary>This tile's texels in an array of their own.</summary>
+        public byte[] CopyPixels()
+        {
+            var copy = new byte[Width * Height];
+            if (Pixels != null) System.Array.Copy(Pixels, PixelStart, copy, 0, copy.Length);
+            return copy;
+        }
     }
 
     /// <summary>
