@@ -4,6 +4,7 @@
     "references": [
         "HappyText",
         "HappyText.UGUI",
+        "HappyText.Editor",
         "UnityEngine.UI",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

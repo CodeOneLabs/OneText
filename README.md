@@ -7,12 +7,14 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M0–M10 done)**. Shaping, SDF rendering, the
+> Status: **early development (M0–M11 done)**. Shaping, SDF rendering, the
 > Unicode algorithms, layout, the uGUI components, a per-tile atlas, natives
 > for every platform but WebGL, rich text with named styles, colour emoji and
-> inline sprites, tag-driven animation, font subsetting, and Asian typography
-> (kinsoku, punctuation compression, Thai dictionary breaking, the josa tag).
-> Next up: the Hub, then IME-correct editing. Star/watch to follow along.
+> inline sprites, tag-driven animation, font subsetting, Asian typography
+> (kinsoku, punctuation compression, Thai dictionary breaking, the josa tag),
+> and the Hub — one window for fonts, charsets, dictionaries, the atlas, a
+> string gallery and Doctor, the renderability lint that CI can fail a merge
+> on. Next up: IME-correct editing. Star/watch to follow along.
 
 ## Why
 
@@ -57,7 +59,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M8 | **done** — Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
 | M9 | **done** — Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
 | M10 | **done** — Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese), Korean josa tag |
-| M11 | The Hub: one tooling window — charset folder scan, atlas pie + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint), glyph forensics, in-build diagnostic overlay |
+| M11 | **done** — The Hub: one tooling window (Window > HappyText > Hub) — charset folder scan with an import hook, ICU dictionary import with before/after coverage, atlas occupancy pie + demand-based budget advice + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint, exits 1), glyph forensics naming the UAX #14 rule, in-build diagnostic overlay |
 | M12 | IME-correct text editing: Korean/Japanese/Chinese composition, mobile keyboards, bidi carets |
 | M13 | WebGL (HarfBuzz to wasm) + playable browser demo |
 | M14 | MSDF rendering (sharp junction corners) |

@@ -99,8 +99,38 @@ namespace HappyText
         /// <summary>Uploads that pushed the whole texture array.</summary>
         public int FullUploads;
 
+        /// <summary>Live tiles that were baked by a prewarm rather than by drawing.</summary>
+        public int PrewarmedTiles;
+
+        /// <summary>Pixels those tiles occupy — the prewarmed slice of the pie.</summary>
+        public long PrewarmedPixels;
+
+        /// <summary>
+        /// Distinct tiles this atlas has ever baked, and the pixels they would
+        /// occupy all at once.
+        ///
+        /// The question an occupancy gauge cannot answer is the only one worth
+        /// asking of a budget: not "how full is it now" — an atlas under
+        /// pressure recycles and reads 30% full forever — but "how much did this
+        /// session actually want". Demand counts each key once, whether it was
+        /// evicted and re-baked ten times or never left, so a session that
+        /// thrashes reports the size that would have stopped it.
+        ///
+        /// Zero unless <see cref="GlyphAtlas.TrackDemand"/> was on.
+        /// </summary>
+        public int DemandTiles;
+
+        /// <inheritdoc cref="DemandTiles"/>
+        public long DemandPixels;
+
         /// <summary>Fraction of the atlas occupied by live tiles (excludes shelf slack).</summary>
         public float UsedFraction => CapacityPixels == 0 ? 0f : UsedPixels / (float)CapacityPixels;
+
+        /// <summary>Live pixels baked on demand while drawing, not by a prewarm.</summary>
+        public long RuntimePixels => UsedPixels - PrewarmedPixels;
+
+        /// <summary>Live tiles baked on demand while drawing, not by a prewarm.</summary>
+        public int RuntimeTiles => TileCount - PrewarmedTiles;
     }
 
     /// <summary>
@@ -162,6 +192,26 @@ namespace HappyText
         public bool AutoCompact { get; set; } = true;
 
         /// <summary>
+        /// Whether tiles committed from now on are marked as prewarmed.
+        /// <see cref="AtlasPrewarm"/> holds this on for the duration of a warm;
+        /// nothing else should touch it.
+        ///
+        /// The distinction is the whole content of the occupancy split: a tile
+        /// the project predicted and a tile the frame discovered cost the same
+        /// pixels and mean opposite things.
+        /// </summary>
+        public bool MarkingPrewarmed { get; set; }
+
+        /// <summary>
+        /// Whether atlases record every distinct tile they bake, so
+        /// <see cref="GlyphAtlasStats.DemandPixels"/> can answer what budget a
+        /// session needed. On in the editor and in development builds, where
+        /// the Hub reads it; off in a release build, where nothing does and the
+        /// bookkeeping would grow with the session.
+        /// </summary>
+        public static bool TrackDemand = Debug.isDebugBuild;
+
+        /// <summary>
         /// Bumped whenever a live tile is evicted or moved. Meshes bake UVs, so
         /// anything that drew from this atlas has to rebuild when this changes.
         /// </summary>
@@ -212,6 +262,7 @@ namespace HappyText
             public Key Key;
             public GlyphLocation Location;
             public bool HasSlot;
+            public bool Prewarmed;
             public int Layer, X, Y, Width, Height, ShelfIndex;
             public long LastUse;
             public LinkedListNode<Entry> Node; // position in the LRU list
@@ -244,7 +295,15 @@ namespace HappyText
         private long _useStamp;
         private long _flushStamp;
         private long _usedPixels;
+        private long _prewarmedPixels;
+        private int _prewarmedTiles;
         private int _evictions, _compactions, _drops;
+
+        // Every key ever committed, with the pixels it takes. Diagnostic only,
+        // and unbounded by design — see GlyphAtlasStats.DemandTiles for why the
+        // set has to survive eviction to mean anything.
+        private Dictionary<Key, int> _demand;
+        private long _demandPixels;
         private bool _reportedOverflow;
         private int _partialUploads, _fullUploads;
         private bool _dirty;
@@ -299,6 +358,10 @@ namespace HappyText
                 Drops = _drops,
                 PartialUploads = _partialUploads,
                 FullUploads = _fullUploads,
+                PrewarmedTiles = _prewarmedTiles,
+                PrewarmedPixels = _prewarmedPixels,
+                DemandTiles = _demand?.Count ?? 0,
+                DemandPixels = _demandPixels,
             };
         }
 
@@ -529,12 +592,26 @@ namespace HappyText
                 Height = raster.Height,
                 ShelfIndex = shelfIndex,
                 HasSlot = true,
+                Prewarmed = MarkingPrewarmed,
             };
             entry.Location = WriteSlot(layer, x, y, raster);
             entry.Node = _lru.AddLast(entry);
             entry.LastUse = ++_useStamp;
             _entries[key] = entry;
-            _usedPixels += raster.Width * raster.Height;
+            int pixels = raster.Width * raster.Height;
+            _usedPixels += pixels;
+            if (entry.Prewarmed)
+            {
+                _prewarmedPixels += pixels;
+                _prewarmedTiles++;
+            }
+            if (TrackDemand)
+            {
+                _demand ??= new Dictionary<Key, int>();
+                // A key re-baked after eviction is the same demand, not more of
+                // it; that is the point of counting keys rather than commits.
+                if (_demand.TryAdd(key, pixels)) _demandPixels += pixels;
+            }
             return entry.Location;
         }
 
@@ -743,6 +820,11 @@ namespace HappyText
 
             FreeSpan(_layers[entry.Layer], entry.ShelfIndex, entry.X, entry.Width);
             _usedPixels -= entry.Width * entry.Height;
+            if (entry.Prewarmed)
+            {
+                _prewarmedPixels -= entry.Width * entry.Height;
+                _prewarmedTiles--;
+            }
             entry.HasSlot = false;
         }
 
@@ -849,7 +931,12 @@ namespace HappyText
                 layer.YCursor = 0;
             }
             for (int layer = 0; layer < _layerCount; layer++) ClearLayerPixels(layer);
+            // Recounted rather than adjusted, because the loop below may drop a
+            // tile it cannot re-place, and a provenance count that drifts is
+            // worse than none — the pie would stop summing to the occupancy.
             _usedPixels = 0;
+            _prewarmedPixels = 0;
+            _prewarmedTiles = 0;
 
             // Tallest first: shelf packing wastes the least when a shelf's
             // height is set by the tallest thing that will ever sit on it.
@@ -889,6 +976,11 @@ namespace HappyText
                 entry.Location = new GlyphLocation(true, entry.Location.OriginUnits, entry.Location.SizeUnits,
                     UvRectOf(x, y, entry.Width, entry.Height), layer);
                 _usedPixels += entry.Width * entry.Height;
+                if (entry.Prewarmed)
+                {
+                    _prewarmedPixels += entry.Width * entry.Height;
+                    _prewarmedTiles++;
+                }
             }
 
             _compactions++;

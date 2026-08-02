@@ -29,6 +29,16 @@ namespace HappyText.Editor
 
         private static void DrawSettings()
         {
+            // The settings page is where people arrive; the Hub is where the
+            // tools are. A milestone about discoverability may as well say so
+            // in the one place everybody already opens.
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Open the Hub", GUILayout.Width(120f)))
+                    HappyTextHub.Open();
+            }
+
             var settings = Find();
             if (settings == null)
             {

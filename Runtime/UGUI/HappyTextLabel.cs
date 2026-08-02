@@ -235,6 +235,14 @@ namespace HappyText.UGUI
         /// <summary>The most recent layout — lines, runs and glyph positions.</summary>
         public TextLayoutResult LayoutResult => _layout;
 
+        /// <summary>
+        /// The fallback chain this label resolved, once it has laid anything
+        /// out. For the development-build overlay, which exists to answer "why
+        /// is this label drawing boxes on the device and not in the editor" —
+        /// a question about which font actually got used.
+        /// </summary>
+        internal FontStack ResolvedFonts => _fonts;
+
         /// <summary>Set the main font from raw TTF/OTF bytes (overrides the font asset).</summary>
         public void SetFont(byte[] fontBytes, params byte[][] fallbackBytes)
         {
@@ -683,16 +691,16 @@ namespace HappyText.UGUI
                         _styleVariations.AddRange(_style.Variations);
                         axes = _styleVariations;
                     }
-                    _fonts.Add(main.GetVariant(axes));
+                    _fonts.Add(main.GetVariant(axes), main.Language);
                 }
 
                 foreach (var asset in _fallbackFonts)
-                    if (asset != null) _fonts.Add(asset.Font);
+                    if (asset != null) _fonts.Add(asset.Font, asset.Language);
 
                 if (settings != null)
                 {
                     foreach (var asset in settings.FallbackFonts)
-                        if (asset != null) _fonts.Add(asset.Font);
+                        if (asset != null) _fonts.Add(asset.Font, asset.Language);
                 }
             }
         }

@@ -221,6 +221,34 @@ namespace HappyText
         }
 
         /// <summary>
+        /// The language tag a font was added under, or null.
+        ///
+        /// Diagnostics ask this — the Hub's forensics to say which family drew
+        /// a glyph and why, Doctor to notice a Japanese string resolving
+        /// through an untagged chain, which is Han unification going wrong
+        /// quietly rather than loudly.
+        /// </summary>
+        public string LanguageOf(FontData font)
+        {
+            if (font == null) return null;
+            foreach (var entry in _entries)
+            {
+                if (entry.Regular == font) return entry.Language;
+                foreach (var face in entry.Explicit) if (face == font) return entry.Language;
+                foreach (var face in entry.Instanced) if (face == font) return entry.Language;
+            }
+            return null;
+        }
+
+        /// <summary>True if any font in the stack can draw this character.</summary>
+        public bool Covers(int codepoint)
+        {
+            foreach (var font in _fonts)
+                if (font.HasGlyph(codepoint)) return true;
+            return false;
+        }
+
+        /// <summary>
         /// The first family declared for this language that covers the
         /// character, or null when none is — in which case ordinary coverage
         /// order decides, which is the right answer for a character the locale

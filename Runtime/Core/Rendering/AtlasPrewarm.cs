@@ -69,6 +69,27 @@ namespace HappyText
             // reaches because it recycles instead.
             int evictionsAtStart = atlas.GetStats().Evictions;
 
+            // Everything baked from here is a tile the project predicted, which
+            // is what the Hub's occupancy split is measuring. Restored rather
+            // than cleared: a prewarm invoked from inside another one (a charset
+            // that warms a second charset) must not un-mark the outer pass.
+            bool wasMarking = atlas.MarkingPrewarmed;
+            atlas.MarkingPrewarmed = true;
+            try
+            {
+                return WarmMarked(atlas, fonts, codepoints, sizes, fillLimit,
+                    evictionsAtStart, report);
+            }
+            finally
+            {
+                atlas.MarkingPrewarmed = wasMarking;
+            }
+        }
+
+        private static PrewarmReport WarmMarked(GlyphAtlas atlas, FontStack fonts,
+            IEnumerable<int> codepoints, IReadOnlyList<float> sizes, float fillLimit,
+            int evictionsAtStart, PrewarmReport report)
+        {
             using var shaper = new Shaper();
             var shaped = new List<ShapedGlyph>();
             var clusters = new List<GlyphClusters.Cluster>();

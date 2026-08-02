@@ -41,6 +41,11 @@ namespace HappyText
         [Tooltip("Record every character drawn during play, to save as a charset afterwards.")]
         [SerializeField] private bool _recordCharsetInPlayMode;
 
+        [Header("Line breaking")]
+        [Tooltip("Word lists installed at startup for the scripts that write no spaces " +
+            "(Thai, Lao, Khmer, Burmese). Each replaces the built-in starter list for its script.")]
+        [SerializeField] private List<HappyTextDictionary> _dictionaries = new List<HappyTextDictionary>();
+
         private static HappyTextSettings s_instance;
         private static bool s_searched;
 
@@ -81,15 +86,30 @@ namespace HappyText
 
         public bool RecordCharsetInPlayMode => _recordCharsetInPlayMode;
 
+        /// <summary>Word lists this project installs at startup.</summary>
+        public IReadOnlyList<HappyTextDictionary> Dictionaries => _dictionaries;
+
         /// <summary>
-        /// Turns charset recording on before the first scene loads, so a play
-        /// session can report exactly what it drew.
+        /// Installs the project's word lists. Runs before the first scene so a
+        /// label drawn in Awake wraps Thai the same way one drawn later does.
+        /// </summary>
+        public void InstallDictionaries()
+        {
+            foreach (var dictionary in _dictionaries)
+                if (dictionary != null) dictionary.Install();
+        }
+
+        /// <summary>
+        /// Applies the options that have to be in force before anything draws:
+        /// the project's word lists, and charset recording, so a play session
+        /// can report exactly what it drew.
         /// </summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void ApplyPlayModeOptions()
         {
             var settings = Instance;
             if (settings == null) return;
+            settings.InstallDictionaries();
             if (settings._recordCharsetInPlayMode)
             {
                 CharsetRecorder.Clear();

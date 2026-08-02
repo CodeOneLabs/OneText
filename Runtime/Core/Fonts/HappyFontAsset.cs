@@ -36,6 +36,11 @@ namespace HappyText
         [SerializeField] private string _familyName;
         [SerializeField] private string _sourcePath;
 
+        [Tooltip("Language this face is designed for — ja, zh-Hans, zh-Hant, ko. Optional, and " +
+            "only meaningful for the unified scripts: a Japanese label with a tagged Japanese " +
+            "font gets Japanese shapes for 直 even when a Chinese font sits above it in the chain.")]
+        [SerializeField] private string _language;
+
         private FontData _font;
         private Dictionary<string, FontData> _variants;
 
@@ -44,6 +49,17 @@ namespace HappyText
 
         /// <summary>Project path of the font file this asset was created from.</summary>
         public string SourcePath => _sourcePath;
+
+        /// <summary>
+        /// Language tag this face is registered under in a font stack, or null.
+        ///
+        /// Han is unified in Unicode and not in type: 直 is one code point with
+        /// a Japanese and a Chinese form, and which one a reader sees is decided
+        /// by which font drew it. Without a tag the chain answers by position,
+        /// so a Japanese string in a project that lists a Chinese font first is
+        /// quietly wrong in a way no test and no screenshot review catches.
+        /// </summary>
+        public string Language { get => _language; set => _language = value; }
 
         /// <summary>Size of the embedded font file in bytes, before compression.</summary>
         public int FontFileSize => _uncompressedLength;

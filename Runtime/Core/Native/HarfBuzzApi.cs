@@ -56,6 +56,28 @@ namespace HappyText.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void hb_face_make_immutable(IntPtr face);
 
+        // --- layout tables, for diagnostics only ---
+
+        /// <summary>
+        /// Feature tags in GSUB or GPOS. <paramref name="count"/> is in/out, as
+        /// the variation-axis call is; passing a zero count reports how many
+        /// there are without writing any.
+        /// </summary>
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint hb_ot_layout_table_get_feature_tags(IntPtr face, uint tableTag,
+            uint startOffset, ref uint count, [Out] uint[] tags);
+
+        /// <summary>OpenType table tags, in HarfBuzz's packed-four-character form.</summary>
+        internal const uint HB_OT_TAG_GSUB = ('G' << 24) | ('S' << 16) | ('U' << 8) | 'B';
+        internal const uint HB_OT_TAG_GPOS = ('G' << 24) | ('P' << 16) | ('O' << 8) | 'S';
+
+        /// <summary>A packed tag back to its four characters.</summary>
+        internal static string TagToString(uint tag) => new string(new[]
+        {
+            (char)((tag >> 24) & 0xFF), (char)((tag >> 16) & 0xFF),
+            (char)((tag >> 8) & 0xFF), (char)(tag & 0xFF),
+        });
+
         // --- colour glyphs (CBDT/sbix bitmaps, COLRv0 layers, CPAL palettes) ---
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

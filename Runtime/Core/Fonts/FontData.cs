@@ -191,6 +191,43 @@ namespace HappyText
             IsValid && HarfBuzzApi.hb_font_get_nominal_glyph(Font, (uint)codepoint, out uint glyph) != 0
             && glyph != 0;
 
+        /// <summary>
+        /// The glyph the cmap maps a codepoint to, before any shaping. Zero
+        /// when the font has none.
+        ///
+        /// Diagnostics ask this to tell a substitution from a plain lookup: if
+        /// the glyph on screen is not the one the character maps to, some
+        /// OpenType feature put it there, and that is usually the thing being
+        /// investigated.
+        /// </summary>
+        public uint NominalGlyph(int codepoint) =>
+            IsValid && HarfBuzzApi.hb_font_get_nominal_glyph(Font, (uint)codepoint, out uint glyph) != 0
+                ? glyph
+                : 0u;
+
+        /// <summary>
+        /// Feature tags the font registers in GSUB or GPOS — "liga", "locl",
+        /// "kern". What HarfBuzz can apply to this face, not what it applied to
+        /// a particular glyph, which OpenType does not report.
+        /// </summary>
+        public string[] LayoutFeatures(bool substitution)
+        {
+            if (Face == System.IntPtr.Zero) return System.Array.Empty<string>();
+            uint table = substitution ? HarfBuzzApi.HB_OT_TAG_GSUB : HarfBuzzApi.HB_OT_TAG_GPOS;
+
+            uint count = 0;
+            uint total = HarfBuzzApi.hb_ot_layout_table_get_feature_tags(Face, table, 0, ref count, null);
+            if (total == 0) return System.Array.Empty<string>();
+
+            count = total;
+            var tags = new uint[total];
+            HarfBuzzApi.hb_ot_layout_table_get_feature_tags(Face, table, 0, ref count, tags);
+
+            var names = new string[count];
+            for (uint i = 0; i < count; i++) names[i] = HarfBuzzApi.TagToString(tags[i]);
+            return names;
+        }
+
         /// <summary>The variation axes this font exposes (empty for static fonts).</summary>
         public FontAxis[] GetVariationAxes()
         {

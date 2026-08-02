@@ -35,11 +35,12 @@ threads — are fixed.
 
 Known gaps, honestly: natives now ship for every platform but WebGL, though
 only macOS has actually been run; single-channel SDF rounds sharp junction
-corners (MSDF is the cure); Thai and its neighbours now break by dictionary,
-but only against the ~90-word starter list we ship — correct Thai wrapping
-means loading ICU's ~200 KB dictionary, which is an M11 option rather than
-something the package does for you today; and the input field has never been
-tested against a real IME.
+corners (MSDF is the cure); Thai and its neighbours break by dictionary
+against the ~90-word starter list we ship, and correct Thai wrapping means
+loading ICU's ~200 KB dictionary — which the Hub now imports in one drop, and
+Doctor now fails a build over, but which is still the project's decision to
+make rather than something the package carries; and the input field has never
+been tested against a real IME.
 
 ## What the field research says (2026-08-02)
 
@@ -513,8 +514,8 @@ wrapping that is subtly wrong in a language nobody on the team reads. What
 ships built in is a starter list of about ninety common Thai words: enough that
 Thai wraps better than not at all out of the box, and not a substitute for the
 real thing. A project shipping Thai should load ICU's — and M11's
-Dictionaries tab is where that becomes one drop with a coverage number
-beside it, rather than a paragraph in this file.
+Dictionaries tab is now where that happens: one drop, with the coverage
+number before and after beside it, rather than a paragraph in this file.
 
 **The three that shipped late.** The milestone closed with three gaps, and
 they are closed now. All three were the same shape — a rule implemented where
@@ -608,10 +609,10 @@ are strongest on.
    that tells Korean developers the engine ships in their language, not
    just their script.
 
-## M11 — The Hub
+## M11 — The Hub — **done**
 
-One editor window — Fonts, Styles, Charsets, Dictionaries, Atlas, Doctor —
-because TMP's
+One editor window — Fonts, Styles, Charsets, Dictionaries, Atlas, Gallery,
+Doctor, Forensics (`Window > HappyText > Hub`) — because TMP's
 lesson is that features scattered across Project Settings, asset inspectors
 and context menus effectively do not exist. Every tab pairs a view with the
 one action that view makes obvious.
@@ -677,6 +678,62 @@ The Hub grows a tab per milestone rather than landing at once — the atlas
 tab has no dependency beyond M6, while Doctor leans on M10's locale
 awareness — but it is one window from the first tab, so discoverability
 never regresses.
+
+**What shipped, and the four decisions worth writing down.**
+
+*Occupancy was the wrong number, so the atlas learned two new ones.* A pie
+needs provenance, so tiles now record whether a prewarm baked them or a frame
+discovered them, and `AtlasPrewarm` marks its own work. That gives the split.
+But the question people actually bring to an atlas screen is "what budget does
+my game need", and occupancy cannot answer it in the case that matters: an
+atlas that is far too small never *reads* full, because it evicts and re-bakes
+instead of filling — 30% forever, while the frame budget burns. So the atlas
+also counts demand: every distinct tile it has ever baked, each counted once
+however many times it was evicted and re-baked. Ten minutes of play then names
+a budget. Demand tracking is on in the editor and development builds and off in
+a release build, where nothing reads it and the bookkeeping would grow with the
+session.
+
+*Promotion reads the recorder, not the atlas.* "Append everything this session
+baked at runtime to a charset" sounds like a walk over the atlas, and it cannot
+be: tiles are keyed by cluster hash, and a cluster is not a character — a
+ligature or a Hangul syllable is one tile from several code points, and there is
+no way back from the hash to them. A charset needs characters. The recorder has
+characters. So the button promotes what was recorded, and the pie is what
+explains why you would want to.
+
+*Doctor needed a field that did not exist.* The Han-unification check asks
+whether a Japanese string will resolve through a Chinese face, and M10 built the
+machinery for that — `FontStack` takes a language per family — but nothing in
+the asset layer could set one, so every real project's chain was untagged and
+the check would have had nothing to read. `HappyFontAsset` now carries a
+language, the label and the charset pass it when they build their stacks, and
+Doctor reports both failures: a locale resolving through a face tagged for
+another language, and the quieter one — two Han locales sharing a chain where
+nobody tagged anything, which is not wrong for any one string and undefined for
+all of them.
+
+*"Why did it break there" had to come from the rule, not from a paraphrase.*
+Forensics promises the line-break rule by name, and the only honest way to
+report a rule is for the rule to report itself: `LineBreaker.Decide` now tags
+every one of its ~50 returns with its UAX #14 number ("LB13", "LB30a") and
+`RuleAt` re-runs the cascade to read the tag back. A second implementation that
+explained the first would drift from it in exactly the cases anyone would look
+one up for. The refactor touched every return in the rule cascade, which is why
+it was worth doing against a suite that already ran all 19,338 `LineBreakTest`
+cases — they still pass, and that is the whole argument for having built the
+conformance harness in M3.
+
+**What is thinner than the tab makes it look.** Shaping features are reported
+per face, not per glyph — "this font registers `locl`, `liga`, `kern`", plus
+whether *this* glyph differs from what the cmap maps its character to. HarfBuzz
+does not report which feature substituted a given glyph, and inventing an answer
+would be worse than the honest two-part one. The gallery renders its previews at
+editor speed with a real offscreen canvas, capped per repaint, so a table of ten
+thousand strings scrolls; measurement, which is what the red flags come from, is
+headless and unbudgeted. And Doctor's font chain is the project chain: a label
+that overrides its font is checked against what it would get by default, which
+is the common case and not every case.
 
 ## M12 — Text editing that survives an IME
 

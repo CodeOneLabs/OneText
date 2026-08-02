@@ -48,7 +48,37 @@ namespace HappyText
         [Tooltip("Stop once this fraction of the atlas is occupied, leaving room for unpredicted glyphs.")]
         [SerializeField, Range(0.1f, 1f)] private float _fillLimit = AtlasPrewarm.DefaultFillLimit;
 
+        [Header("Scanned sources (editor only)")]
+        [Tooltip("Project folders of localization tables, dialogue scripts or any other text " +
+            "whose characters belong in this charset. Rescanned when those files change.")]
+        [SerializeField] private List<string> _sourceFolders = new List<string>();
+
+        [Tooltip("Rescan the folders above whenever a file under them is imported.")]
+        [SerializeField] private bool _autoRescan = true;
+
+        [Tooltip("Characters the last folder scan contributed. Kept apart from the ones typed " +
+            "by hand so a rescan can replace them without eating anything else.")]
+        [SerializeField, HideInInspector] private string _scannedCharacters = "";
+
         public string Characters { get => _characters; set => _characters = value; }
+
+        /// <summary>
+        /// Project folders scanned for text. Editor-side data on a runtime
+        /// asset, deliberately: a charset that reports where it came from can be
+        /// rebuilt when the string tables change, and one that does not has to
+        /// be rebuilt by whoever remembers.
+        /// </summary>
+        public List<string> SourceFolders => _sourceFolders;
+
+        /// <summary>Whether importing a file under a scanned folder refreshes this charset.</summary>
+        public bool AutoRescan { get => _autoRescan; set => _autoRescan = value; }
+
+        /// <summary>
+        /// Characters contributed by the last folder scan, held separately from
+        /// <see cref="Characters"/> so a rescan replaces exactly what the
+        /// previous scan added.
+        /// </summary>
+        public string ScannedCharacters { get => _scannedCharacters; set => _scannedCharacters = value; }
 
         public List<CodepointRange> Ranges => _ranges;
 
@@ -64,22 +94,8 @@ namespace HappyText
             var seen = new HashSet<int>();
             var result = new List<int>();
 
-            if (!string.IsNullOrEmpty(_characters))
-            {
-                for (int i = 0; i < _characters.Length; i++)
-                {
-                    char c = _characters[i];
-                    if (char.IsControl(c) || char.IsWhiteSpace(c)) continue;
-                    int cp = c;
-                    if (char.IsHighSurrogate(c) && i + 1 < _characters.Length &&
-                        char.IsLowSurrogate(_characters[i + 1]))
-                    {
-                        cp = char.ConvertToUtf32(c, _characters[i + 1]);
-                        i++;
-                    }
-                    if (seen.Add(cp)) result.Add(cp);
-                }
-            }
+            AddCharacters(_characters, seen, result);
+            AddCharacters(_scannedCharacters, seen, result);
 
             foreach (var range in _ranges)
             {
@@ -91,6 +107,24 @@ namespace HappyText
                 }
             }
             return result;
+        }
+
+        private static void AddCharacters(string source, HashSet<int> seen, List<int> result)
+        {
+            if (string.IsNullOrEmpty(source)) return;
+            for (int i = 0; i < source.Length; i++)
+            {
+                char c = source[i];
+                if (char.IsControl(c) || char.IsWhiteSpace(c)) continue;
+                int cp = c;
+                if (char.IsHighSurrogate(c) && i + 1 < source.Length &&
+                    char.IsLowSurrogate(source[i + 1]))
+                {
+                    cp = char.ConvertToUtf32(c, source[i + 1]);
+                    i++;
+                }
+                if (seen.Add(cp)) result.Add(cp);
+            }
         }
 
         /// <summary>
@@ -116,15 +150,16 @@ namespace HappyText
         {
             var stack = new FontStack();
             foreach (var asset in _fonts)
-                if (asset != null) stack.Add(asset.Font);
+                if (asset != null) stack.Add(asset.Font, asset.Language);
 
             if (stack.Count > 0) return stack;
 
             var settings = HappyTextSettings.Instance;
             if (settings == null) return stack;
-            if (settings.DefaultFont != null) stack.Add(settings.DefaultFont.Font);
+            if (settings.DefaultFont != null)
+                stack.Add(settings.DefaultFont.Font, settings.DefaultFont.Language);
             foreach (var fallback in settings.FallbackFonts)
-                if (fallback != null) stack.Add(fallback.Font);
+                if (fallback != null) stack.Add(fallback.Font, fallback.Language);
             return stack;
         }
 
