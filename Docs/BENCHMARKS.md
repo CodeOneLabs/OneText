@@ -10,7 +10,9 @@ Unity -batchmode -quit -nographics -projectPath <dev project> \
 
 `CompoundBench` lives in the dev project because it references TextMeshPro;
 the scenarios themselves are in the package, so both systems run the identical
-scene, strings and frame loop.
+scene, strings and frame loop. `HappyText.Benchmarks.BenchSuite.RunAll` is the
+same thing without the TMP side, and `.AsianLayout` prices the M10 tailorings
+on their own.
 
 ## What is measured
 
@@ -126,6 +128,38 @@ this table at 10–38 KB a frame; it is now 0.9–1.2 KB, slightly under UniText
 1.3–1.7 KB. Both hold one material+texture pair. UniText's atlas grows with the
 charset (9 MB in C2 and climbing); HappyText's stays at the budget it was
 given.
+
+## What the Asian typography rules cost
+
+The compound scenarios leave every M10 setting off, which is how most projects
+run and therefore the right default — but it means nothing above prices the
+rules themselves. `BenchSuite.AsianLayout` does: layout only, no atlas and no
+mesh, over 4,000 characters of Japanese wrapped into a 480 px box, because
+every one of these rules lives in layout and a compound scenario would bury a
+per-character cost under an atlas upload.
+
+| Rules on | chars/ms | µs per 1,000 chars | vs. off |
+|---|---|---|---|
+| none | 1,357 | 737 | — |
+| kinsoku (normal) | 1,193 | 838 | +14 % |
+| + punctuation compression | 1,045 | 957 | +30 % |
+| + CJK–Latin spacing | 1,021 | 979 | +33 % |
+
+Two things worth saying plainly. The first row is the one that matters to a
+project that never ships Japanese: costing line edges is behind a flag set once
+per layout, so text laid out with compression off does not touch the code at
+all — 1,351 chars/ms before the line-edge rule existed, 1,357 after, which is
+noise.
+
+The second is that adding the line-edge half of 約物詰め made compression
+*faster*, not slower: 959 chars/ms before, 1,045 now, for a rule that does
+strictly more work. The naive version of the new code was 841 — a 12 %
+regression — because it asked two binary searches per glyph whether a character
+was a full-width mark, on text where nineteen characters in twenty are kana and
+Han. A three-comparison range test in front of the lists paid for the new rule
+and part of the old one. The prefilter is a hand-written duplicate of data that
+lives elsewhere, so a test walks all 65,536 characters asserting it never
+rejects a mark the lists accept.
 
 ## What the numbers say
 

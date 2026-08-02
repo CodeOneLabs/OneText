@@ -252,12 +252,30 @@ namespace HappyText.Unicode
         /// </summary>
         public static float CompressionAtLineEnd(char c) => In(ClosingPunctuation, c) ? 0.5f : 0f;
 
+        /// <summary>
+        /// A cheap reject for the three blocks every compressible mark lives
+        /// in: the curly quotes, CJK symbols and punctuation, and the
+        /// full-width forms.
+        ///
+        /// Three comparisons instead of two binary searches, and it is the
+        /// difference between the compression rules costing something and
+        /// costing nothing on the characters they have no opinion about —
+        /// which, in Japanese body text, is nineteen characters in twenty. Kana
+        /// and Han sit in the gaps between these ranges and are rejected by the
+        /// first test they meet. A test asserts this never rejects a character
+        /// <see cref="IsCompressible"/> accepts, because the failure mode of a
+        /// hand-written prefilter is that someone adds a mark to the lists and
+        /// the fast path silently stops seeing it.
+        /// </summary>
+        public static bool MayCompress(char c) =>
+            (c >= '‘' && c <= '”') || (c >= '、' && c <= '〟') || (c >= '！' && c <= '｠');
+
         /// <summary>True for full-width marks whose ink sits in the right half.</summary>
         public static bool IsOpeningPunctuation(char c) => In(OpeningPunctuation, c);
 
         /// <summary>True if the character is full-width punctuation this can compress.</summary>
         public static bool IsCompressible(char c) =>
-            In(OpeningPunctuation, c) || In(ClosingPunctuation, c);
+            MayCompress(c) && (In(OpeningPunctuation, c) || In(ClosingPunctuation, c));
 
         /// <summary>
         /// The quarter-em gap every East Asian layout spec calls for between a

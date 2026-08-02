@@ -323,6 +323,25 @@ namespace HappyText.Tests
         }
 
         [Test]
+        public void CompressionPrefilter_NeverRejectsAMarkTheRulesAccept()
+        {
+            // MayCompress is three comparisons standing in for two binary
+            // searches on the engine's innermost loop, and the way a
+            // hand-written prefilter fails is silently: somebody adds a mark to
+            // one of the lists, the range no longer covers it, and compression
+            // quietly stops applying to that character alone. Checked over
+            // every char there is, because there are only 65,536 of them.
+            for (int c = 0; c <= char.MaxValue; c++)
+            {
+                char ch = (char)c;
+                if (AsianTypography.CompressionAtLineStart(ch) > 0f ||
+                    AsianTypography.CompressionAtLineEnd(ch) > 0f)
+                    Assert.IsTrue(AsianTypography.MayCompress(ch),
+                        $"U+{c:X4} compresses but the fast path rejects it");
+            }
+        }
+
+        [Test]
         public void AsianSpacing_MeasuresTheSameWayItWraps()
         {
             // The bug tracking already caught once for <cspace>: the wrapper

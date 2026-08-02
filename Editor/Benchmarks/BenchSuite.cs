@@ -173,6 +173,80 @@ namespace HappyText.Benchmarks
             GlyphRasterizer.Cull = true;
         }
 
+        /// <summary>
+        /// What the M10 tailorings cost, one rule at a time, on the text they
+        /// exist for.
+        ///
+        /// Layout only — no shaping cache to warm, no atlas, no mesh — because
+        /// that is where every one of these rules lives and a compound scenario
+        /// would bury a per-character cost under an atlas upload. The first row
+        /// is the number that matters to projects that never ship Japanese: the
+        /// rules are settings, and a setting nobody turned on should be free.
+        ///
+        /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
+        ///      HappyText.Benchmarks.BenchSuite.AsianLayout
+        /// </summary>
+        public static void AsianLayout()
+        {
+            string path = BenchFonts.CjkPath;
+            if (path == null)
+            {
+                Debug.Log("[asian] no system CJK font on this machine");
+                return;
+            }
+
+            const string sentence =
+                "彼は「こんにちは」と言った。それから（しばらく）黙っていた。" +
+                "窓の外では雨が降っていて、誰も何も言わなかった。" +
+                "受付番号ORDER8827でご確認ください。";
+            var builder = new System.Text.StringBuilder();
+            while (builder.Length < 4000) builder.Append(sentence);
+            string corpus = builder.ToString();
+
+            using var font = FontData.Load(File.ReadAllBytes(path));
+            using var fonts = FontStack.Single(font);
+            using var engine = new TextLayoutEngine();
+            var result = new TextLayoutResult();
+
+            var cases = new (string Name, Unicode.AsianTypography.Kinsoku Kinsoku,
+                bool Compress, bool Gap)[]
+            {
+                ("every rule off", Unicode.AsianTypography.Kinsoku.Off, false, false),
+                ("kinsoku normal", Unicode.AsianTypography.Kinsoku.Normal, false, false),
+                ("+ punctuation compression", Unicode.AsianTypography.Kinsoku.Normal, true, false),
+                ("+ CJK-Latin spacing", Unicode.AsianTypography.Kinsoku.Normal, true, true),
+            };
+
+            double baseline = 0;
+            foreach (var (name, kinsoku, compress, gap) in cases)
+            {
+                var settings = TextLayoutSettings.Default(fonts, 24f);
+                settings.Wrap = TextWrap.Wrap;
+                settings.MaxWidth = 480f;
+                settings.Kinsoku = kinsoku;
+                settings.PunctuationCompression = compress;
+                settings.CjkLatinSpacing = gap;
+
+                // The shaping cache and the ink-bounds cache both fill on the
+                // first pass; timing that would measure the font, not the rule.
+                engine.Layout(corpus, settings, result);
+
+                const int passes = 8;
+                var timed = settings;
+                double elapsed = Time(() =>
+                {
+                    for (int i = 0; i < passes; i++) engine.Layout(corpus, timed, result);
+                });
+                double perThousand = elapsed / passes / corpus.Length * 1000.0;
+                if (baseline == 0) baseline = perThousand;
+
+                Debug.Log($"[asian] {name}: {corpus.Length / (elapsed / passes):F0} chars/ms, " +
+                    $"{perThousand * 1000:F0} us/1000 chars " +
+                    $"({(perThousand / baseline - 1) * 100:+0.0;-0.0;0.0}% vs baseline), " +
+                    $"{result.Lines.Count} lines");
+            }
+        }
+
         private static double Time(Action action)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();

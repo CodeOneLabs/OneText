@@ -298,7 +298,10 @@ namespace HappyText
                     // rule: this is the innermost loop in the engine, and most
                     // projects will never turn 約物詰め on. They should not pay
                     // two multiplies and two array writes per glyph for it.
-                    if (!_edgeGive) continue;
+                    // The range test is the same argument one level down — with
+                    // the rule on, the rule still has nothing to say about
+                    // nineteen characters in twenty.
+                    if (!_edgeGive || !AsianTypography.MayCompress(text[cluster])) continue;
                     _startGive[cluster] +=
                         -LineEdgeCompressionFor(text, settings, item, glyph, LineEdge.Start) * scale;
                     _endGive[cluster] +=
