@@ -119,7 +119,7 @@ namespace HappyText.Editor
                 }
             }
 
-            for (int i = 0; i < EditorSceneManager.loadedSceneCount; i++)
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.loadedSceneCount; i++)
             {
                 var scene = EditorSceneManager.GetSceneAt(i);
                 if (!scene.isLoaded) continue;
