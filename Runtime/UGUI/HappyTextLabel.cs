@@ -485,6 +485,12 @@ namespace HappyText.UGUI
         {
             base.OnValidate();
             _parsedFrom = null;
+            // The inspector writes serialized fields directly, never through
+            // the properties that invalidate — so any of them may just have
+            // been the font or the fallback list. Rebuilding the stack here is
+            // what makes "add an Arabic fallback" take effect on the label you
+            // are looking at, instead of on the next domain reload.
+            ReleaseFonts();
         }
 #endif
 
@@ -661,7 +667,12 @@ namespace HappyText.UGUI
             ReleaseFonts();
             _fonts = new FontStack();
 
-            if (_fontBytesOverride != null)
+            // Length check, not just null: a domain reload serializes private
+            // fields too, and Unity's serializer resurrects a null array as an
+            // empty one — so after the first script recompile every label that
+            // never called SetFont holds byte[0] here, which must mean "no
+            // override", not "load this".
+            if (_fontBytesOverride != null && _fontBytesOverride.Length > 0)
             {
                 var loaded = FontData.Load(_fontBytesOverride);
                 _ownedFonts.Add(loaded);
@@ -672,7 +683,7 @@ namespace HappyText.UGUI
                 {
                     foreach (var bytes in _fallbackBytesOverride)
                     {
-                        if (bytes == null) continue;
+                        if (bytes == null || bytes.Length == 0) continue;
                         var fallback = FontData.Load(bytes);
                         _ownedFonts.Add(fallback);
                         _fonts.Add(fallback);
@@ -1094,10 +1105,12 @@ namespace HappyText.UGUI
             // The tint is part of the key only for glyphs that actually bake it
             // in — a COLR layer using the "use the text colour" sentinel. Every
             // other tile is colour-independent, and keying them by colour would
-            // cost a cache miss per label colour for nothing. Leaving it out
-            // for the ones that do bake it in is worse: the first label to draw
-            // wins and every other colour is silently wrong, including the same
-            // label after a fade.
+            // cost a cache miss per tint for nothing. Leaving it out for the
+            // ones that do bake it in is worse: the first label to draw wins
+            // and every other colour is silently wrong. The tint that arrives
+            // here is the tag's colour, never the label's — the label colour is
+            // a vertex multiply at emit, so a fading label reuses one tile
+            // instead of baking one per alpha step.
             if (tint.a != 0 || tint.r != 0 || tint.g != 0 || tint.b != 0)
                 key ^= (long)(tint.r << 24 | tint.g << 16 | tint.b << 8 | tint.a) << 8;
             return key;
@@ -1131,6 +1144,14 @@ namespace HappyText.UGUI
                 clockRunning ? _animationTime : float.NegativeInfinity);
             var context = new TextQuadContext(_layout, _layout.GraphemeCount, _animationTime);
 
+            // The label's colour joins here, on the way to the mesh, not in the
+            // cached quads — which is what lets a colour tween (the damage-text
+            // fade) redraw without rebuilding a thing. Applied after the
+            // animator and the modifier so both keep seeing the tag colours
+            // they were written against, and a fading label fades their output
+            // too.
+            var labelColor = (Color32)EffectiveColor;
+
             _drawn.Clear();
             for (int i = 0; i < _quads.Count; i++)
             {
@@ -1148,6 +1169,7 @@ namespace HappyText.UGUI
                 // custom modifier sees what the tags did and can override it.
                 if (!_animator.IsEmpty && !_animator.Modify(ref quad, context)) continue;
                 if (_modifier != null && !_modifier.Modify(ref quad, context)) continue;
+                quad.Color = Multiply(quad.Color, labelColor);
                 if (quad.Color.a == 0) continue;
 
                 _drawn.Add(quad);
@@ -1283,7 +1305,6 @@ namespace HappyText.UGUI
                 _meshHeapMark = afterLayout;
             }
 
-            var color32 = (Color32)EffectiveColor;
             // Fetched per rebuild, not cached: changing the atlas budget in
             // Project Settings replaces the atlas underneath us.
             var atlas = SharedGlyphAtlas.Atlas;
@@ -1293,7 +1314,9 @@ namespace HappyText.UGUI
             // nothing an animation frame touches. Regenerating it per frame —
             // clustering every run, hashing every tile, walking the grapheme
             // table per quad — is precisely the "rebuild time" this design
-            // promises animated text does not pay.
+            // promises animated text does not pay. The label's colour is one of
+            // those live things: it is multiplied in at emit, never baked into
+            // the cached quads, so a colour tween redraws at animation cost.
             int colorVersion = SharedGlyphAtlas.ColorAtlasExists
                 ? SharedGlyphAtlas.ColorAtlas.Version
                 : 0;
@@ -1321,7 +1344,12 @@ namespace HappyText.UGUI
                 float runSize = run.FontSize > 0f ? run.FontSize : EffectiveFontSize;
                 int runPpem = GlyphAtlas.QuantizePixelsPerEm(runSize);
                 float scale = runSize / font.UnitsPerEm;
-                var runColor = run.Style.HasColor ? Multiply(color32, run.Style.Color) : color32;
+                // Only the tag's colour is baked. The label's own colour is
+                // multiplied in at emit time, so tinting or fading a label
+                // never invalidates these quads — and never re-bakes a colour
+                // tile, which would otherwise put one tile per fade step into
+                // the atlas.
+                var runColor = run.Style.HasColor ? run.Style.Color : new Color32(255, 255, 255, 255);
                 float unitsPerTilePixel = font.UnitsPerEm / (float)runPpem;
                 // A cluster's merged tile must fit the atlas; cap its ink width.
                 float maxClusterUnits = 1000f * unitsPerTilePixel;
