@@ -19,22 +19,57 @@ namespace HappyText
     /// to animation assets as much as to text engines: feature-level
     /// inspiration is fine, borrowed vocabulary is not.
     /// </summary>
+    /// <summary>Which of the four tag parameters an effect reads.</summary>
+    [Flags]
+    public enum EffectParamUse
+    {
+        None = 0,
+        Amplitude = 1,
+        Frequency = 2,
+        Speed = 4,
+        Extra = 8,
+    }
+
     public static class BuiltInEffects
     {
         private static readonly Dictionary<string, Func<TextEffectParameters, ITextEffect>> s_registry =
             new Dictionary<string, Func<TextEffectParameters, ITextEffect>>(StringComparer.Ordinal);
 
+        private static readonly Dictionary<string, (TextEffectParameters Defaults, EffectParamUse Uses)>
+            s_info = new Dictionary<string, (TextEffectParameters, EffectParamUse)>(StringComparer.Ordinal);
+
         static BuiltInEffects()
         {
-            Register("wave", p => new Wave(p));
-            Register("shake", p => new Shake(p));
-            Register("wobble", p => new Wobble(p));
-            Register("bounce", p => new Bounce(p));
-            Register("rainbow", p => new Rainbow(p));
-            Register("pulse", p => new Pulse(p));
-            Register("fade", p => new FadeIn(p));
-            Register("rise", p => new RiseIn(p));
-            Register("swell", p => new SwellIn(p));
+            // The defaults here mirror each effect struct's constructor — they
+            // exist so tooling (the inspector's effect table) can SHOW what an
+            // unparameterised tag will do, which a NaN cannot.
+            Register("wave", p => new Wave(p),
+                new TextEffectParameters(4f, 0.6f, 4f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed);
+            Register("shake", p => new Shake(p),
+                new TextEffectParameters(2f, float.NaN, 24f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Speed);
+            Register("wobble", p => new Wobble(p),
+                new TextEffectParameters(8f, 0.8f, 3f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed);
+            Register("bounce", p => new Bounce(p),
+                new TextEffectParameters(6f, 0.5f, 3f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed);
+            Register("rainbow", p => new Rainbow(p),
+                new TextEffectParameters(float.NaN, 0.08f, 0.35f, 0.85f),
+                EffectParamUse.Frequency | EffectParamUse.Speed | EffectParamUse.Extra);
+            Register("pulse", p => new Pulse(p),
+                new TextEffectParameters(0.12f, 0.4f, 4f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed);
+            Register("fade", p => new FadeIn(p),
+                new TextEffectParameters(float.NaN, float.NaN, 0.25f, float.NaN),
+                EffectParamUse.Speed);
+            Register("rise", p => new RiseIn(p),
+                new TextEffectParameters(10f, float.NaN, 0.3f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Speed);
+            Register("swell", p => new SwellIn(p),
+                new TextEffectParameters(0.6f, float.NaN, 0.25f, float.NaN),
+                EffectParamUse.Amplitude | EffectParamUse.Speed);
         }
 
         /// <summary>
@@ -42,10 +77,22 @@ namespace HappyText
         /// <c>&lt;name amp=… freq=…&gt;</c> looks up, and a name markup cannot
         /// resolve stays literal text — the same rule every other tag follows.
         /// </summary>
-        public static void Register(string name, Func<TextEffectParameters, ITextEffect> factory)
+        public static void Register(string name, Func<TextEffectParameters, ITextEffect> factory) =>
+            Register(name, factory, TextEffectParameters.Default,
+                EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed |
+                EffectParamUse.Extra);
+
+        /// <summary>
+        /// Same, declaring the defaults an unparameterised tag gets and which
+        /// parameters the effect reads at all — what lets tooling present the
+        /// effect honestly instead of offering knobs that do nothing.
+        /// </summary>
+        public static void Register(string name, Func<TextEffectParameters, ITextEffect> factory,
+            in TextEffectParameters defaults, EffectParamUse uses)
         {
             if (string.IsNullOrEmpty(name) || factory == null) return;
             s_registry[name] = factory;
+            s_info[name] = (defaults, uses);
         }
 
         /// <summary>True if markup should treat this name as an effect tag.</summary>
@@ -57,6 +104,17 @@ namespace HappyText
 
         /// <summary>Every registered name, for tooling and error messages.</summary>
         public static IEnumerable<string> Names => s_registry.Keys;
+
+        /// <summary>The values an unparameterised tag runs with.</summary>
+        public static TextEffectParameters DefaultsOf(string name) =>
+            s_info.TryGetValue(name, out var info) ? info.Defaults : TextEffectParameters.Default;
+
+        /// <summary>Which parameters the effect actually reads.</summary>
+        public static EffectParamUse UsesOf(string name) =>
+            s_info.TryGetValue(name, out var info)
+                ? info.Uses
+                : EffectParamUse.Amplitude | EffectParamUse.Frequency | EffectParamUse.Speed |
+                  EffectParamUse.Extra;
 
         // ------------------------------------------------------------ movement
 

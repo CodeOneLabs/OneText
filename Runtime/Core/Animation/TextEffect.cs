@@ -77,6 +77,20 @@ namespace HappyText
             Scale = new Vector2(Scale.x * other.Scale.x, Scale.y * other.Scale.y),
             Tint = Tint * other.Tint,
         };
+
+        /// <summary>
+        /// This output blended toward identity: 1 is the full effect, 0 is
+        /// none. How a time-limited effect ends — a sine stopped mid-swing
+        /// teleports its letter home, a sine faded to zero amplitude settles
+        /// there.
+        /// </summary>
+        public TextEffectOutput Faded(float weight) => new TextEffectOutput
+        {
+            Translate = Translate * weight,
+            RotationDegrees = RotationDegrees * weight,
+            Scale = Vector2.Lerp(Vector2.one, Scale, weight),
+            Tint = Color.Lerp(Color.white, Tint, weight),
+        };
     }
 
     /// <summary>
@@ -109,12 +123,26 @@ namespace HappyText
     {
         public readonly float Amplitude, Frequency, Speed, Extra;
 
+        /// <summary>
+        /// Seconds the effect runs for (<c>&lt;wave for=0.5&gt;</c>); NaN or
+        /// non-positive means for ever. Effects never see this — the animator
+        /// applies it as an envelope over their output, which is what makes
+        /// every effect, including user-registered ones, time-limitable
+        /// without knowing it.
+        /// </summary>
+        public readonly float Duration;
+
         public TextEffectParameters(float amplitude, float frequency, float speed, float extra)
+            : this(amplitude, frequency, speed, extra, float.NaN) { }
+
+        public TextEffectParameters(float amplitude, float frequency, float speed, float extra,
+            float duration)
         {
             Amplitude = amplitude;
             Frequency = frequency;
             Speed = speed;
             Extra = extra;
+            Duration = duration;
         }
 
         public static TextEffectParameters Default => new TextEffectParameters(1f, 1f, 1f, 0f);
@@ -124,10 +152,11 @@ namespace HappyText
             float.IsNaN(Amplitude) ? fallback.Amplitude : Amplitude,
             float.IsNaN(Frequency) ? fallback.Frequency : Frequency,
             float.IsNaN(Speed) ? fallback.Speed : Speed,
-            float.IsNaN(Extra) ? fallback.Extra : Extra);
+            float.IsNaN(Extra) ? fallback.Extra : Extra,
+            float.IsNaN(Duration) ? fallback.Duration : Duration);
 
         public override string ToString() =>
-            $"amp={Amplitude} freq={Frequency} speed={Speed} extra={Extra}";
+            $"amp={Amplitude} freq={Frequency} speed={Speed} extra={Extra} for={Duration}";
     }
 
     /// <summary>

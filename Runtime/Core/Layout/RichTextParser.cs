@@ -579,17 +579,21 @@ namespace HappyText
         /// tell "the author did not say" from "the author said none" — an
         /// amplitude of 0 is a legitimate request for a still effect, and a
         /// default of 0 would make every unparameterised tag do nothing.
+        ///
+        /// Public because the inspector's effect table reads a tag's arguments
+        /// through the same rules the runtime does — two parsers is one bug.
         /// </summary>
-        private static TextEffectParameters ParseEffectParameters(string argument)
+        public static TextEffectParameters ParseEffectParameters(string argument)
         {
             float amplitude = float.NaN, frequency = float.NaN, speed = float.NaN, extra = float.NaN;
+            float duration = float.NaN;
             if (string.IsNullOrEmpty(argument))
-                return new TextEffectParameters(amplitude, frequency, speed, extra);
+                return new TextEffectParameters(amplitude, frequency, speed, extra, duration);
 
             // A bare number is the amplitude: <shake=3> is what people write.
             if (float.TryParse(argument, NumberStyles.Float, CultureInfo.InvariantCulture,
                     out float bare))
-                return new TextEffectParameters(bare, frequency, speed, extra);
+                return new TextEffectParameters(bare, frequency, speed, extra, duration);
 
             foreach (var pair in argument.Split(new[] { ' ', ',' },
                          StringSplitOptions.RemoveEmptyEntries))
@@ -605,9 +609,13 @@ namespace HappyText
                     case "freq": case "frequency": frequency = value; break;
                     case "speed": case "time": speed = value; break;
                     case "extra": case "arg": extra = value; break;
+                    // Seconds the effect runs before settling; the animation
+                    // clock starts when the label enables, so <wave for=0.5>
+                    // is "wave for half a second on appear".
+                    case "for": case "dur": case "duration": duration = value; break;
                 }
             }
-            return new TextEffectParameters(amplitude, frequency, speed, extra);
+            return new TextEffectParameters(amplitude, frequency, speed, extra, duration);
         }
 
         /// <summary>

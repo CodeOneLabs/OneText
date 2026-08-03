@@ -484,5 +484,62 @@ namespace HappyText.Tests
             Assert.AreEqual(centre, quad.Center, "scaling moved the tile's centre");
             Assert.AreEqual(new Vector2(16f, 32f), quad.Size);
         }
+
+        // ------------------------------------------------------------ duration
+
+        [Test]
+        public void EnvelopeWeight_FullDuringRun_ZeroAfter_EasesBetween()
+        {
+            Assert.AreEqual(1f, TextAnimator.EnvelopeWeight(float.NaN, 100f),
+                "no duration means for ever");
+            Assert.AreEqual(1f, TextAnimator.EnvelopeWeight(0f, 100f),
+                "non-positive duration means for ever");
+            Assert.AreEqual(1f, TextAnimator.EnvelopeWeight(0.5f, 0.1f),
+                "full weight while running");
+            Assert.AreEqual(0f, TextAnimator.EnvelopeWeight(0.5f, 0.5f),
+                "zero at the deadline");
+            Assert.AreEqual(0f, TextAnimator.EnvelopeWeight(0.5f, 9f),
+                "zero after the deadline");
+            float mid = TextAnimator.EnvelopeWeight(0.5f, 0.425f); // inside the fade window
+            Assert.Greater(mid, 0f, "the settle is gradual, not a hard stop");
+            Assert.Less(mid, 1f);
+        }
+
+        [Test]
+        public void ForParameter_StopsTheEffect_AndTextSettlesHome()
+        {
+            var label = NewLabel("<wave amp=9 for=0.5>hi</wave>");
+            var still = NewLabel("hi");
+
+            label.AnimationTime = 0.2f;
+            var during = Draw(label);
+            label.AnimationTime = 1.0f;
+            var after = Draw(label);
+            var home = Draw(still);
+
+            Assert.AreEqual(home.Count, after.Count);
+            bool movedDuring = false;
+            for (int i = 0; i < after.Count; i++)
+            {
+                movedDuring |= Mathf.Abs(during[i].Position.y - home[i].Position.y) > 0.01f;
+                Assert.AreEqual(home[i].Position.y, after[i].Position.y, 0.001f,
+                    "after its duration the effect must leave the text exactly where " +
+                    "an unanimated label puts it");
+            }
+            Assert.IsTrue(movedDuring, "the wave never ran at all");
+        }
+
+        [Test]
+        public void ForParameter_DoesNotLimitOtherStackedEffects()
+        {
+            // <rainbow> tints for ever; the wave's for= must not silence it.
+            var label = NewLabel("<rainbow><wave amp=9 for=0.3>hi</wave></rainbow>");
+            label.AnimationTime = 5f;
+            var drawn = Draw(label);
+            bool tinted = false;
+            foreach (var quad in drawn)
+                tinted |= quad.Color.r != quad.Color.g || quad.Color.g != quad.Color.b;
+            Assert.IsTrue(tinted, "the un-timed rainbow stopped with the timed wave");
+        }
     }
 }

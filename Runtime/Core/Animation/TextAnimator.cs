@@ -110,13 +110,33 @@ namespace HappyText
             {
                 var span = _spans[i];
                 if (span.Effect == null || !span.Covers(cluster)) continue;
-                combined = combined.Combine(span.Effect.Evaluate(input));
+                float weight = EnvelopeWeight(span.Parameters.Duration, context.Time);
+                if (weight <= 0f) continue;
+                var output = span.Effect.Evaluate(input);
+                combined = combined.Combine(weight < 1f ? output.Faded(weight) : output);
                 any = true;
             }
             if (!any) return true;
 
             Apply(ref quad, combined);
             return quad.Color.a != 0;
+        }
+
+        /// <summary>
+        /// How much of a time-limited effect (<c>for=</c> on the tag) is still
+        /// in force at <paramref name="time"/>: 1 while it runs, easing to 0
+        /// over the last stretch, 0 after. No duration (NaN or non-positive)
+        /// is always 1. The ease-out is the point — a sine hard-stopped
+        /// mid-swing snaps its letter home; one damped to zero settles.
+        /// </summary>
+        public static float EnvelopeWeight(float duration, float time)
+        {
+            if (float.IsNaN(duration) || duration <= 0f) return 1f;
+            if (time >= duration) return 0f;
+            float fade = Mathf.Min(0.15f, duration * 0.25f);
+            float weight = Mathf.Clamp01((duration - time) / fade);
+            // Smoothstep: the settle decelerates instead of ending on a corner.
+            return weight * weight * (3f - 2f * weight);
         }
 
         /// <summary>
