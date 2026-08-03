@@ -827,12 +827,29 @@ in the one place it is hardest. And the demo is where the animation module
 earns its keep: a shaking, typing Arabic dialogue line next to TMP's version
 is the whole pitch in one screenshot.
 
-## M14 — MSDF
+## M14 — MSDF, and text decorations
 
 Multi-channel distance fields preserve sharp corners, which is the one place
 our rendering is honestly behind. It changes the atlas format (RGB instead of
 R8) and the shader's coverage math, so it lands after the color-emoji work
 has already taught the atlas and shader to host a second format.
+
+**Decorations land in the same milestone: outline, glow, underlay (shadow).**
+They are the other half of what people actually use TMP material presets
+for, and the half we do not have — the style system already covers the
+first half as data. On a distance field each is cheap mathematics: an
+outline is a second threshold pair, an underlay is one offset sample, a
+glow is a distance falloff. The design constraint is not the math but the
+delivery: parameters must ride per-vertex (or per-style through a small
+number of shader variants), never per-material — a preset that forks the
+material forks the batch, and "fonts, fallbacks and emoji never split a
+draw call" is a promise this package does not trade away for a drop
+shadow. That is why decorations wait for M14: the shader rework for MSDF
+and the vertex-channel budget for decoration parameters are one redesign,
+and doing them separately means doing one of them twice. Authoring surface
+when it comes: fields on named styles (where "later decoration defaults"
+has been parked since M8) plus tags for spans, with the same
+defaults-visible treatment the effect table gives animation.
 
 ## M15 — Ruby, then vertical text
 

@@ -64,7 +64,7 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M11 | **done** — The Hub: one tooling window (Window > HappyText > Hub) — charset folder scan with an import hook, ICU dictionary import with before/after coverage, atlas occupancy pie + demand-based budget advice + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint, exits 1), glyph forensics naming the UAX #14 rule, in-build diagnostic overlay |
 | M12 | **done** — Text editing that survives an IME: inline composition with underline and Japanese clause highlight, no syllable lost or doubled when focus moves, composition keys left to the IME, read-only refuses composition, Input Manager + Input System + mobile soft-keyboard backends |
 | M13 | WebGL (HarfBuzz to wasm) + playable browser demo |
-| M14 | MSDF rendering (sharp junction corners) |
+| M14 | MSDF rendering (sharp junction corners) + decorations: outline, glow, underlay |
 | M15 | Ruby (furigana), then vertical writing |
 
 See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the reasoning and the measurements
