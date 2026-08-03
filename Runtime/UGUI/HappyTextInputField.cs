@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
@@ -11,6 +12,15 @@ namespace HappyText.UGUI
     /// text with a caret that moves by grapheme clusters (one press of the
     /// arrow key steps over "é" or a family emoji, not over half of it) and
     /// word jumps that follow UAX #29 word boundaries.
+    ///
+    /// It composes. While an input method is assembling a Hangul syllable,
+    /// converting kana or offering pinyin candidates, that text is drawn inline
+    /// at the caret with an underline and is not yet part of
+    /// <see cref="text"/>; the keys that drive the IME are left to the IME
+    /// rather than being applied twice; and when focus leaves mid-composition
+    /// the field commits what was there instead of dropping it. The state
+    /// behind all of that is <see cref="TextEditingModel"/>, which is where the
+    /// tests are.
     ///
     /// The field owns three children: the text label, an optional placeholder
     /// label, and the caret/selection graphic. Use
@@ -36,6 +46,11 @@ namespace HappyText.UGUI
         [Tooltip("0 means unlimited.")]
         [SerializeField] private int _characterLimit;
 
+        [Tooltip("Accept composition from the platform input method (Korean, " +
+                 "Japanese, Chinese). Turn off for fields that must take raw " +
+                 "keystrokes only, such as a key-binding prompt.")]
+        [SerializeField] private bool _inputMethodEnabled = true;
+
         [SerializeField] private Color _caretColor = Color.white;
         [SerializeField] private float _caretWidth = 2f;
         [SerializeField] private float _caretBlinkRate = 1.7f;
@@ -43,24 +58,30 @@ namespace HappyText.UGUI
         [SerializeField] private UnityEvent<string> _onValueChanged = new UnityEvent<string>();
         [SerializeField] private UnityEvent<string> _onSubmit = new UnityEvent<string>();
 
+        private readonly TextEditingModel _model = new TextEditingModel();
         private readonly List<Rect> _selectionRects = new List<Rect>();
+        private readonly List<Rect> _compositionRects = new List<Rect>();
+        private readonly List<Rect> _clauseRects = new List<Rect>();
+        private readonly List<Rect> _rectScratch = new List<Rect>();
         private readonly Event _processingEvent = new Event();
-        private int _caretPosition;
-        private int _selectionAnchor;
+        private IImeInput _ime;
+        private MobileTextInput _mobile;
         private bool _focused;
         private float _blinkStart;
         private float _desiredCaretX = float.NaN;
         private bool _visualsDirty = true;
+        private int _lastEditingFrame = -1;
 
         public string text
         {
-            get => _text;
+            get => _model.Text;
             set
             {
                 value ??= string.Empty;
-                if (_text == value) return;
-                _text = ApplyLimit(value);
-                _caretPosition = _selectionAnchor = Mathf.Clamp(_caretPosition, 0, _text.Length);
+                PushSettings();
+                if (_model.Text == value) return;
+                _model.Text = value;
+                _text = _model.Text;
                 _visualsDirty = true;
                 _onValueChanged.Invoke(_text);
             }
@@ -69,25 +90,66 @@ namespace HappyText.UGUI
         /// <summary>Caret index, in UTF-16 code units of <see cref="text"/>.</summary>
         public int caretPosition
         {
-            get => _caretPosition;
-            set => SetCaret(Mathf.Clamp(value, 0, _text.Length), extendSelection: false);
+            get => _model.Caret;
+            set => SetCaret(value, extendSelection: false);
         }
 
         /// <summary>The other end of the selection; equal to the caret when nothing is selected.</summary>
-        public int selectionAnchorPosition => _selectionAnchor;
+        public int selectionAnchorPosition => _model.Anchor;
 
         public bool isFocused => _focused;
+
+        /// <summary>True while an input method is composing text at the caret.</summary>
+        public bool isComposing => _model.IsComposing;
+
+        /// <summary>
+        /// What the input method is composing right now, drawn at the caret and
+        /// not yet part of <see cref="text"/>. Empty when nothing is.
+        /// </summary>
+        public string compositionString => _model.IsComposing ? _model.Composition.Text : string.Empty;
+
+        /// <summary>The text as drawn: <see cref="text"/> with the composition spliced in.</summary>
+        public string displayText => _model.DisplayText;
+
+        /// <summary>The editing state itself, for tests and for tools that drive a field.</summary>
+        public TextEditingModel editingModel => _model;
 
         public bool readOnly
         {
             get => _readOnly;
-            set => _readOnly = value;
+            set
+            {
+                _readOnly = value;
+                _model.ReadOnly = value;
+                // A field that just became read-only must not keep showing text
+                // it will never accept.
+                if (value && _model.IsComposing) { _model.CancelComposition(); _visualsDirty = true; }
+            }
         }
 
         public bool multiline
         {
             get => _multiline;
             set { _multiline = value; _visualsDirty = true; }
+        }
+
+        /// <summary>Whether the platform input method may compose into this field.</summary>
+        public bool inputMethodEnabled
+        {
+            get => _inputMethodEnabled;
+            set
+            {
+                if (_inputMethodEnabled == value) return;
+                _inputMethodEnabled = value;
+                if (!value) StopInputMethod();
+                else if (_focused) StartInputMethod();
+            }
+        }
+
+        public int characterLimit
+        {
+            get => _characterLimit;
+            set { _characterLimit = Mathf.Max(0, value); PushSettings(); }
         }
 
         public HappyTextLabel textComponent => _textComponent;
@@ -99,7 +161,17 @@ namespace HappyText.UGUI
         protected override void OnEnable()
         {
             base.OnEnable();
+            PushSettings();
+            if (_model.Text != _text) _model.Text = _text ?? string.Empty;
             _visualsDirty = true;
+        }
+
+        protected override void OnDisable()
+        {
+            // Leaving the IME switched on for a field that no longer exists is
+            // how the next field to take focus inherits a composition.
+            EndEditing();
+            base.OnDisable();
         }
 
         protected override void Start()
@@ -114,14 +186,27 @@ namespace HappyText.UGUI
         {
             base.OnValidate();
             _text ??= string.Empty;
+            PushSettings();
+            if (!Application.isPlaying) _model.Text = _text;
             _visualsDirty = true;
         }
 #endif
 
         private void LateUpdate()
         {
+            // The EventSystem drives editing while the field is selected; this
+            // catches the frames where it does not (no EventSystem at all, or a
+            // soft keyboard that reports on its own schedule).
+            if (_focused && _lastEditingFrame != Time.frameCount) UpdateEditing();
+
             if (_visualsDirty) UpdateVisuals();
             else if (_focused && _caretBlinkRate > 0f) UpdateCaretGeometry();
+        }
+
+        private void PushSettings()
+        {
+            _model.ReadOnly = _readOnly;
+            _model.CharacterLimit = Mathf.Max(0, _characterLimit);
         }
 
         // ------------------------------------------------------------- selection
@@ -135,8 +220,7 @@ namespace HappyText.UGUI
         public override void OnDeselect(BaseEventData eventData)
         {
             base.OnDeselect(eventData);
-            _focused = false;
-            _visualsDirty = true;
+            EndEditing();
         }
 
         /// <summary>Gives the field keyboard focus.</summary>
@@ -147,11 +231,13 @@ namespace HappyText.UGUI
             Focus();
         }
 
-        /// <summary>Drops keyboard focus.</summary>
+        /// <summary>
+        /// Drops keyboard focus, committing anything the input method was still
+        /// composing — the character that every Unity input field loses here.
+        /// </summary>
         public void DeactivateInputField()
         {
-            _focused = false;
-            _visualsDirty = true;
+            EndEditing();
             if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject == gameObject)
                 EventSystem.current.SetSelectedGameObject(null);
         }
@@ -159,30 +245,80 @@ namespace HappyText.UGUI
         /// <summary>Selects [<paramref name="anchor"/>, <paramref name="caret"/>).</summary>
         public void SetSelection(int anchor, int caret)
         {
-            _selectionAnchor = Mathf.Clamp(anchor, 0, _text.Length);
-            _caretPosition = Mathf.Clamp(caret, 0, _text.Length);
+            _model.SetSelection(anchor, caret);
             _desiredCaretX = float.NaN;
             _visualsDirty = true;
         }
 
         public void SelectAll()
         {
-            _selectionAnchor = 0;
-            _caretPosition = _text.Length;
+            _model.SelectAll();
             _visualsDirty = true;
         }
 
         private void Focus()
         {
+            bool wasFocused = _focused;
             _focused = true;
             _blinkStart = Time.unscaledTime;
             _visualsDirty = true;
+            if (!wasFocused) StartInputMethod();
+        }
+
+        /// <summary>
+        /// Ends the editing session: whatever the IME still held becomes text,
+        /// the input method is released, and the caret stops drawing.
+        /// </summary>
+        private void EndEditing()
+        {
+            if (!_focused)
+            {
+                StopInputMethod();
+                return;
+            }
+
+            // Order matters. A commit the platform owed us but never sent is
+            // resolved first, then the live composition is committed — the
+            // other way round, committing would arm the echo guard and the
+            // flush would immediately disarm it.
+            bool changed = _model.FlushCommit();
+            changed |= _model.CommitComposition();
+
+            _focused = false;
+            StopInputMethod();
+            _visualsDirty = true;
+            if (changed) Changed();
+        }
+
+        private void StartInputMethod()
+        {
+            if (_readOnly || !_inputMethodEnabled) return;
+
+            if (MobileTextInput.IsSupported)
+            {
+                _mobile ??= new MobileTextInput();
+                if (!_mobile.IsOpen) _mobile.Open(_model.Text, _multiline, _characterLimit);
+                return;
+            }
+
+            _ime ??= ImeInput.Create();
+            _ime?.Begin();
+        }
+
+        private void StopInputMethod()
+        {
+            _ime?.End();
+            if (_mobile != null) { _mobile.Close(); _mobile = null; }
         }
 
         public override void OnPointerDown(PointerEventData eventData)
         {
             base.OnPointerDown(eventData);
             if (!IsActive() || !IsInteractable()) return;
+
+            // Clicking somewhere else in the same field ends the composition
+            // where it stands; the caret is about to move away from it.
+            if (_model.IsComposing && _model.CommitComposition()) Changed();
 
             ActivateInputField();
             SetCaret(IndexAt(eventData), extendSelection: false);
@@ -192,11 +328,10 @@ namespace HappyText.UGUI
         {
             if (eventData.clickCount == 2)
             {
-                TextHitTest.GetWordAt(_text, Mathf.Min(_caretPosition, Mathf.Max(0, _text.Length - 1)),
+                string value = _model.Text;
+                TextHitTest.GetWordAt(value, Mathf.Min(_model.Caret, Mathf.Max(0, value.Length - 1)),
                     out int start, out int end);
-                _selectionAnchor = start;
-                _caretPosition = end;
-                _visualsDirty = true;
+                SetSelection(start, end);
             }
             else if (eventData.clickCount >= 3)
             {
@@ -210,7 +345,7 @@ namespace HappyText.UGUI
 
         public void OnSubmit(BaseEventData eventData)
         {
-            if (!_multiline) _onSubmit.Invoke(_text);
+            if (!_multiline) _onSubmit.Invoke(_model.Text);
         }
 
         private int IndexAt(PointerEventData eventData)
@@ -219,33 +354,133 @@ namespace HappyText.UGUI
             return _textComponent.GetIndexAtScreenPoint(eventData.position, eventData.pressEventCamera);
         }
 
-        // ----------------------------------------------------------- keyboard
+        // ------------------------------------------------------------- keyboard
 
         public void OnUpdateSelected(BaseEventData eventData)
         {
             if (!_focused) return;
-            while (Event.PopEvent(_processingEvent))
+
+            // Composition is read before the key queue is drained, so that the
+            // frame an IME commits is a frame where we already know it did.
+            // Reading it afterwards would mean applying the committed
+            // characters and only then noticing the composition had ended,
+            // which is how a commit gets counted twice.
+            UpdateEditing();
+
+            if (_mobile == null)
             {
-                if (_processingEvent.rawType == EventType.KeyDown)
-                    HandleKey(_processingEvent);
+                while (Event.PopEvent(_processingEvent))
+                {
+                    if (_processingEvent.rawType == EventType.KeyDown)
+                        ProcessKeyEvent(_processingEvent);
+                }
             }
+
             eventData.Use();
         }
 
-        private void HandleKey(Event keyEvent)
+        /// <summary>
+        /// One editing update: read the input method, then let the commit
+        /// window advance by one. Called every frame the field is focused, and
+        /// public so a test can drive editing without an EventSystem.
+        /// </summary>
+        public void UpdateEditing()
         {
+            _lastEditingFrame = Time.frameCount;
+
+            if (_mobile != null)
+            {
+                if (!_mobile.Poll(_model, out bool mobileChanged))
+                    DeactivateInputField();
+                if (mobileChanged) Changed();
+                return;
+            }
+
+            PollInputMethod();
+            if (_model.Tick()) Changed();
+        }
+
+        private void PollInputMethod()
+        {
+            if (_ime == null) return;
+
+            if (!_ime.TryGetComposition(out string composing, out int caret,
+                    out int clauseStart, out int clauseLength))
+            {
+                composing = string.Empty;
+                caret = -1;
+                clauseStart = clauseLength = 0;
+            }
+
+            var current = _model.Composition;
+            bool differs = !string.Equals(composing, _model.IsComposing ? current.Text : string.Empty,
+                                StringComparison.Ordinal)
+                           || (_model.IsComposing && (clauseStart != current.ClauseStart ||
+                                                      clauseLength != current.ClauseLength));
+            if (differs)
+            {
+                if (_model.SetComposition(composing, caret, clauseStart, clauseLength)) Changed();
+                _visualsDirty = true;
+            }
+
+            if (_model.IsComposing) _ime.SetCursorScreenPosition(CaretScreenPosition());
+        }
+
+        /// <summary>
+        /// Where the caret is on screen, for the candidate window. An IME that
+        /// is not told this opens its list in the corner of the display, which
+        /// on a phone-shaped game window covers the field being typed into.
+        /// </summary>
+        private Vector2 CaretScreenPosition()
+        {
+            if (_textComponent == null) return Vector2.zero;
+
+            var rect = _textComponent.GetCaretRect(_model.DisplayCaret, _caretWidth);
+            var world = _textComponent.transform.TransformPoint(new Vector3(rect.xMin, rect.yMin, 0f));
+            var canvas = _textComponent.canvas;
+            var camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? canvas.worldCamera
+                : null;
+            return RectTransformUtility.WorldToScreenPoint(camera, world);
+        }
+
+        /// <summary>
+        /// Applies one key event, exactly as the EventSystem does. Public
+        /// because that is the only way to test the composition rules without a
+        /// platform IME to type into.
+        /// </summary>
+        public void ProcessKeyEvent(Event keyEvent)
+        {
+            if (keyEvent == null) return;
+            _blinkStart = Time.unscaledTime;
+
+            if (_model.IsComposing)
+            {
+                // While an IME composes, the keyboard belongs to it. Backspace
+                // shortens the composition, the arrows walk the candidate list,
+                // Enter accepts a candidate — and every one of those also
+                // arrives here. Acting on them edits the committed text behind
+                // the composition, or submits a form the user was only
+                // confirming a syllable in.
+                if (keyEvent.keyCode == KeyCode.Escape)
+                {
+                    _model.CancelComposition();
+                    _visualsDirty = true;
+                }
+                return;
+            }
+
             bool shift = (keyEvent.modifiers & EventModifiers.Shift) != 0;
             bool command = (keyEvent.modifiers & (EventModifiers.Control | EventModifiers.Command)) != 0;
             bool word = command || (keyEvent.modifiers & EventModifiers.Alt) != 0;
-            _blinkStart = Time.unscaledTime;
 
             switch (keyEvent.keyCode)
             {
                 case KeyCode.Backspace:
-                    Backspace();
+                    if (_model.Backspace()) Changed();
                     return;
                 case KeyCode.Delete:
-                    ForwardDelete();
+                    if (_model.ForwardDelete()) Changed();
                     return;
                 case KeyCode.LeftArrow:
                     MoveHorizontally(-1, word, shift);
@@ -271,7 +506,7 @@ namespace HappyText.UGUI
                 case KeyCode.Return:
                 case KeyCode.KeypadEnter:
                     if (_multiline) Insert("\n");
-                    else _onSubmit.Invoke(_text);
+                    else _onSubmit.Invoke(_model.Text);
                     return;
                 case KeyCode.A when command:
                     SelectAll();
@@ -281,7 +516,7 @@ namespace HappyText.UGUI
                     return;
                 case KeyCode.X when command:
                     Copy();
-                    if (!_readOnly) DeleteSelection();
+                    if (_model.DeleteSelection()) Changed();
                     return;
                 case KeyCode.V when command:
                     Paste();
@@ -297,94 +532,48 @@ namespace HappyText.UGUI
                 if (_multiline) Insert("\n");
                 return;
             }
-            if (!char.IsControl(character)) Insert(character.ToString());
+            if (char.IsControl(character)) return;
+
+            // The arbiter gets a look first: this may be the platform echoing a
+            // composition the field already committed on its way out of focus.
+            if (_model.AcceptCharacter(character, out bool changed) && changed) Changed();
+            else _visualsDirty = true;
         }
 
-        // ------------------------------------------------------------- editing
-
-        private bool HasSelection => _caretPosition != _selectionAnchor;
+        // -------------------------------------------------------------- editing
 
         private void Insert(string value)
         {
-            if (_readOnly || string.IsNullOrEmpty(value)) return;
-            DeleteSelection(silent: true);
-
-            string next = _text.Insert(_caretPosition, value);
-            if (_characterLimit > 0 && next.Length > _characterLimit) return;
-
-            _text = next;
-            _caretPosition = _selectionAnchor = _caretPosition + value.Length;
-            Changed();
-        }
-
-        private void Backspace()
-        {
-            if (_readOnly) return;
-            if (HasSelection) { DeleteSelection(); return; }
-            if (_caretPosition <= 0) return;
-
-            int previous = TextHitTest.PreviousCaret(_text, _caretPosition);
-            _text = _text.Remove(previous, _caretPosition - previous);
-            _caretPosition = _selectionAnchor = previous;
-            Changed();
-        }
-
-        private void ForwardDelete()
-        {
-            if (_readOnly) return;
-            if (HasSelection) { DeleteSelection(); return; }
-            if (_caretPosition >= _text.Length) return;
-
-            int next = TextHitTest.NextCaret(_text, _caretPosition);
-            _text = _text.Remove(_caretPosition, next - _caretPosition);
-            Changed();
-        }
-
-        private void DeleteSelection(bool silent = false)
-        {
-            if (_readOnly || !HasSelection) return;
-            int start = Mathf.Min(_caretPosition, _selectionAnchor);
-            int end = Mathf.Max(_caretPosition, _selectionAnchor);
-            _text = _text.Remove(start, end - start);
-            _caretPosition = _selectionAnchor = start;
-            if (!silent) Changed();
+            if (_model.Insert(value)) Changed();
         }
 
         private void Copy()
         {
-            if (!HasSelection) return;
-            int start = Mathf.Min(_caretPosition, _selectionAnchor);
-            int end = Mathf.Max(_caretPosition, _selectionAnchor);
-            GUIUtility.systemCopyBuffer = _text.Substring(start, end - start);
+            if (!_model.HasSelection) return;
+            GUIUtility.systemCopyBuffer = _model.SelectedText;
         }
 
         private void Paste()
         {
-            if (_readOnly) return;
             string clipboard = GUIUtility.systemCopyBuffer;
             if (string.IsNullOrEmpty(clipboard)) return;
             if (!_multiline) clipboard = clipboard.Replace("\r", string.Empty).Replace("\n", " ");
             Insert(clipboard);
         }
 
-        private string ApplyLimit(string value) =>
-            _characterLimit > 0 && value.Length > _characterLimit
-                ? value.Substring(0, _characterLimit)
-                : value;
-
         private void Changed()
         {
+            _text = _model.Text;
             _desiredCaretX = float.NaN;
             _visualsDirty = true;
             _onValueChanged.Invoke(_text);
         }
 
-        // ------------------------------------------------------- caret movement
+        // -------------------------------------------------------- caret movement
 
         private void SetCaret(int index, bool extendSelection)
         {
-            _caretPosition = Mathf.Clamp(index, 0, _text.Length);
-            if (!extendSelection) _selectionAnchor = _caretPosition;
+            _model.SetCaret(index, extendSelection);
             _desiredCaretX = float.NaN;
             _blinkStart = Time.unscaledTime;
             _visualsDirty = true;
@@ -392,22 +581,10 @@ namespace HappyText.UGUI
 
         private void MoveHorizontally(int direction, bool byWord, bool extendSelection)
         {
-            // Collapsing a selection with a plain arrow key jumps to its edge.
-            if (!extendSelection && HasSelection && !byWord)
-            {
-                int edge = direction < 0
-                    ? Mathf.Min(_caretPosition, _selectionAnchor)
-                    : Mathf.Max(_caretPosition, _selectionAnchor);
-                SetCaret(edge, false);
-                return;
-            }
-
-            int next = direction < 0
-                ? (byWord ? TextHitTest.PreviousWord(_text, _caretPosition)
-                          : TextHitTest.PreviousCaret(_text, _caretPosition))
-                : (byWord ? TextHitTest.NextWord(_text, _caretPosition)
-                          : TextHitTest.NextCaret(_text, _caretPosition));
-            SetCaret(next, extendSelection);
+            _model.MoveHorizontally(direction, byWord, extendSelection);
+            _desiredCaretX = float.NaN;
+            _blinkStart = Time.unscaledTime;
+            _visualsDirty = true;
         }
 
         private void MoveVertically(int direction, bool extendSelection)
@@ -415,9 +592,9 @@ namespace HappyText.UGUI
             if (_textComponent == null) return;
             var layout = _textComponent.EnsureLayout();
             if (float.IsNaN(_desiredCaretX))
-                _desiredCaretX = TextHitTest.GetCaretRect(layout, _caretPosition, 0f).center.x;
+                _desiredCaretX = TextHitTest.GetCaretRect(layout, _model.Caret, 0f).center.x;
 
-            int target = TextHitTest.MoveVertically(layout, _caretPosition, direction, _desiredCaretX);
+            int target = TextHitTest.MoveVertically(layout, _model.Caret, direction, _desiredCaretX);
             float desired = _desiredCaretX;
             SetCaret(target, extendSelection);
             _desiredCaretX = desired; // survives the move, so up/down does not drift
@@ -425,15 +602,15 @@ namespace HappyText.UGUI
 
         private int LineEdge(bool toStart)
         {
-            if (_textComponent == null) return toStart ? 0 : _text.Length;
+            if (_textComponent == null) return toStart ? 0 : _model.Text.Length;
             var layout = _textComponent.EnsureLayout();
-            if (layout.Lines.Count == 0) return toStart ? 0 : _text.Length;
+            if (layout.Lines.Count == 0) return toStart ? 0 : _model.Text.Length;
 
-            var line = layout.Lines[TextHitTest.GetLineForIndex(layout, _caretPosition)];
+            var line = layout.Lines[TextHitTest.GetLineForIndex(layout, _model.Caret)];
             return toStart ? line.TextStart : line.TextStart + line.TextLength;
         }
 
-        // ------------------------------------------------------------- visuals
+        // -------------------------------------------------------------- visuals
 
         private void EnsureCaretGraphic()
         {
@@ -461,9 +638,13 @@ namespace HappyText.UGUI
             if (_textComponent == null) return;
 
             EnsureCaretGraphic();
-            _textComponent.Text = _text;
+
+            // Whatever the user types is text, not markup: a name with an angle
+            // bracket in it must not turn half the field bold.
+            _textComponent.RichText = false;
+            _textComponent.Text = _model.DisplayText;
             if (_placeholder != null)
-                _placeholder.enabled = _text.Length == 0;
+                _placeholder.enabled = _model.DisplayText.Length == 0;
 
             ScrollCaretIntoView();
             UpdateCaretGeometry();
@@ -482,7 +663,7 @@ namespace HappyText.UGUI
             var offset = _textComponent.ScrollOffset;
             for (int pass = 0; pass < 2; pass++)
             {
-                var caret = _textComponent.GetCaretRect(_caretPosition, _caretWidth);
+                var caret = _textComponent.GetCaretRect(_model.DisplayCaret, _caretWidth);
                 float dx = 0f, dy = 0f;
                 if (caret.xMax > box.xMax) dx = caret.xMax - box.xMax;
                 else if (caret.xMin < box.xMin) dx = caret.xMin - box.xMin;
@@ -511,17 +692,51 @@ namespace HappyText.UGUI
             if (!_focused)
             {
                 _caret.SetGeometry(default, false, null);
+                _caret.SetComposition(null, null);
                 return;
             }
 
+            int selectionStart = _model.DisplaySelectionStart;
+            int selectionEnd = _model.DisplaySelectionEnd;
             _selectionRects.Clear();
-            if (HasSelection)
-                _textComponent.GetSelectionRects(_selectionAnchor, _caretPosition, _selectionRects);
+            if (selectionEnd > selectionStart)
+                _textComponent.GetSelectionRects(selectionStart, selectionEnd, _selectionRects);
+
+            BuildCompositionMarks();
 
             bool visible = _caretBlinkRate <= 0f ||
                 (Time.unscaledTime - _blinkStart) % (1f / _caretBlinkRate) < 0.5f / _caretBlinkRate;
-            var caretRect = _textComponent.GetCaretRect(_caretPosition, _caretWidth);
-            _caret.SetGeometry(caretRect, visible && !HasSelection, _selectionRects);
+            var caretRect = _textComponent.GetCaretRect(_model.DisplayCaret, _caretWidth);
+            _caret.SetGeometry(caretRect, visible && selectionEnd == selectionStart, _selectionRects);
+        }
+
+        /// <summary>
+        /// Underlines the composition and blocks in the clause being converted.
+        /// Both come from the same selection-rect machinery the mouse uses, so
+        /// they wrap across lines and follow RTL runs for free; the underline
+        /// is that rect squashed to the bottom of the line.
+        /// </summary>
+        private void BuildCompositionMarks()
+        {
+            _compositionRects.Clear();
+            _clauseRects.Clear();
+
+            if (_model.TryGetCompositionRange(out int start, out int end))
+            {
+                _textComponent.GetSelectionRects(start, end, _rectScratch);
+                float thickness = Mathf.Max(1f, _textComponent.FontSize * 0.06f);
+                foreach (var rect in _rectScratch)
+                    _compositionRects.Add(new Rect(rect.xMin, rect.yMin, rect.width, thickness));
+
+                if (_model.TryGetClauseRange(out int clauseStart, out int clauseEnd) &&
+                    clauseEnd > clauseStart)
+                {
+                    _textComponent.GetSelectionRects(clauseStart, clauseEnd, _rectScratch);
+                    _clauseRects.AddRange(_rectScratch);
+                }
+            }
+
+            _caret.SetComposition(_compositionRects, _clauseRects);
         }
     }
 }

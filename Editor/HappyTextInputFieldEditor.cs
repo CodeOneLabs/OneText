@@ -11,7 +11,7 @@ namespace HappyText.Editor
     public sealed class HappyTextInputFieldEditor : SelectableEditor
     {
         private SerializedProperty _textComponent, _placeholder, _caret, _text;
-        private SerializedProperty _multiline, _readOnly, _characterLimit;
+        private SerializedProperty _multiline, _readOnly, _characterLimit, _inputMethodEnabled;
         private SerializedProperty _caretColor, _caretWidth, _caretBlinkRate;
         private SerializedProperty _onValueChanged, _onSubmit;
 
@@ -25,6 +25,7 @@ namespace HappyText.Editor
             _multiline = serializedObject.FindProperty("_multiline");
             _readOnly = serializedObject.FindProperty("_readOnly");
             _characterLimit = serializedObject.FindProperty("_characterLimit");
+            _inputMethodEnabled = serializedObject.FindProperty("_inputMethodEnabled");
             _caretColor = serializedObject.FindProperty("_caretColor");
             _caretWidth = serializedObject.FindProperty("_caretWidth");
             _caretBlinkRate = serializedObject.FindProperty("_caretBlinkRate");
@@ -55,6 +56,7 @@ namespace HappyText.Editor
             EditorGUILayout.PropertyField(_multiline);
             EditorGUILayout.PropertyField(_readOnly, new GUIContent("Read only"));
             EditorGUILayout.PropertyField(_characterLimit, new GUIContent("Character limit"));
+            EditorGUILayout.PropertyField(_inputMethodEnabled, new GUIContent("Input method (IME)"));
 
             EditorGUILayout.Space(4f);
             EditorGUILayout.LabelField("Caret", EditorStyles.boldLabel);
@@ -65,6 +67,16 @@ namespace HappyText.Editor
             EditorGUILayout.Space(4f);
             EditorGUILayout.PropertyField(_onValueChanged);
             EditorGUILayout.PropertyField(_onSubmit);
+
+            // Composition is the state that is hardest to reason about from the
+            // outside, so the inspector shows it while the game runs.
+            if (Application.isPlaying && targets.Length == 1 && target is HappyTextInputField field &&
+                field.isComposing)
+            {
+                EditorGUILayout.Space(4f);
+                EditorGUILayout.HelpBox($"Composing: \u201c{field.compositionString}\u201d", MessageType.None);
+                Repaint();
+            }
 
             serializedObject.ApplyModifiedProperties();
         }

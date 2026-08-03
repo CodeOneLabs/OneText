@@ -1,10 +1,10 @@
 # Roadmap
 
 Where the project stands and what comes next, with the measurements and the
-field research behind each decision. Milestones M0–M7 are done; the numbered
-sections below are the plan from here.
+field research behind each decision. Milestones M0–M12 are done — each of the
+sections below says so in its heading; the rest are the plan from here.
 
-## Where we are (2026-08-02)
+## Where we are (2026-08-04)
 
 Done: package scaffolding (M0), HarfBuzz shaping (M1), Burst SDF atlas (M2),
 the Unicode algorithms (M3 — UAX #9/#14/#29, all validated against the full
@@ -12,7 +12,9 @@ UCD conformance suites), layout (M4 — wrapping, alignment, fallback, variable
 fonts), the uGUI components (M5 — label, input field, links, inspectors), and
 the atlas at scale (M6 — per-tile eviction, defragmentation, prewarm,
 configurable budget, partial upload) and the platform natives (M7 — Windows,
-Linux, Android and iOS alongside macOS).
+Linux, Android and iOS alongside macOS). Then rich text and sprites (M8),
+tag-driven animation (M9), Asian typography (M10), the Hub (M11) and an input
+field that composes (M12).
 
 Measured on an M-series Mac, 50 labels, Noto Sans 24px:
 
@@ -735,7 +737,7 @@ headless and unbudgeted. And Doctor's font chain is the project chain: a label
 that overrides its font is checked against what it would get by default, which
 is the common case and not every case.
 
-## M12 — Text editing that survives an IME
+## M12 — Text editing that survives an IME — **done**
 
 The input field exists (M5); this milestone makes it correct where every
 Unity input field is famously wrong: composition. The Korean bug reports
@@ -752,6 +754,62 @@ editing as a separate paid module, and the community RTL plugins never solved
 caret logic at all. Bidi carets (we already hit-test in visual order) plus a
 working IME make the input field the flagship of the free tier — which is to
 say, of the whole project.
+
+**What shipped, and the four decisions worth writing down.**
+
+*A composition ends in two incompatible ways, so the field waits one frame.*
+This is the whole milestone in one sentence. When an IME finishes, some
+platforms deliver the composed text a second time as ordinary character
+events and some deliver nothing at all — and which you get depends on the
+platform, the IME, and whether the field still had focus. A field that assumes
+the first loses the last syllable; a field that assumes the second doubles it;
+both bugs are filed against `TMP_InputField` and both are real. `ImeCommitArbiter`
+refuses to guess. When a composition clears on its own it holds the text for a
+two-update grace window: if characters arrive, they were the commit and the
+held copy is dropped; if none do, the field inserts it itself. When the field
+commits on its own — focus is leaving and nobody else will — it runs the same
+window in reverse, swallowing the platform's echo one matching character at a
+time. The window is counted in updates rather than milliseconds, because a
+wall-clock timeout would make correctness depend on the frame rate.
+
+*The editing state left the MonoBehaviour, and that is why there are tests.*
+These bugs survive a decade of reports because nobody can write a regression
+test for them: reproducing one needs a Korean IME attached to the machine
+running CI. So the state is `TextEditingModel` — committed text, caret,
+selection, composition, no scene and no canvas — and the platform is
+`IImeInput`, an interface with four methods. The Hangul assembly sequence, the
+Japanese clause, the astral-plane candidate and the focus change are 24 EditMode
+tests that run in the same second as everything else. The field draws what the
+model reports.
+
+*While an IME composes, the keyboard belongs to it.* Backspace shortens the
+composition, the arrows walk the candidate list, Enter accepts a candidate —
+and Unity delivers all of them to the field as well. Acting on them edits the
+committed text behind the composition, or submits a form the user was only
+confirming a syllable in. The field applies no key while composing except
+Escape, which cancels. That single rule is two of the four bug reports.
+
+*Three backends, one of them in an assembly that usually does not exist.*
+`UnityEngine.Input` throws outright in a project that moved to the Input
+System package, so the legacy backend is compiled behind
+`ENABLE_LEGACY_INPUT_MANAGER` and the Input System backend lives in its own
+assembly definition, constrained on the package being installed — an asmdef
+that references a package which is not there does not fail to find it, it
+fails to compile. It registers itself, so nothing in the UGUI assembly ever
+names a type it cannot reference. On Android and iOS there is no composition
+to observe at all: the OS owns the buffer, and the field mirrors it through
+`SetExternalText`, which reports whether the value actually moved so the
+change event fires once per change rather than once per poll.
+
+**What is thinner than the feature list makes it look.** Unity reports no
+conversion clause on either desktop backend — the machinery for the Japanese
+highlight is there and tested, and the platform gives it one clause covering
+the whole composition, so what a Japanese user sees today is the underline
+without the block. The mobile path is written against `TouchScreenKeyboard`
+and compiles for both platforms, but has not been run on a device; only macOS
+composition has been exercised by hand. And bidi carets are M5's, not this
+milestone's: composition inside an RTL run underlines correctly because it
+reuses the selection-rect machinery, which was already visual-order aware.
 
 ## M13 — WebGL, and the demo that markets the project
 

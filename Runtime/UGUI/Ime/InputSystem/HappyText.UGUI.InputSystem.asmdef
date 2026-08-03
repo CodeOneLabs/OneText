@@ -1,0 +1,26 @@
+{
+    "name": "HappyText.UGUI.InputSystem",
+    "rootNamespace": "HappyText.UGUI",
+    "references": [
+        "HappyText",
+        "HappyText.UGUI",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "HAPPYTEXT_INPUT_SYSTEM"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "1.0.0",
+            "define": "HAPPYTEXT_INPUT_SYSTEM"
+        }
+    ],
+    "noEngineReferences": false
+}

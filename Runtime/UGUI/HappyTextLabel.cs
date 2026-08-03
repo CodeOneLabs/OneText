@@ -202,6 +202,22 @@ namespace HappyText.UGUI
             set { _lineSpacing = value; SetVerticesDirty(); SetLayoutDirty(); }
         }
 
+        /// <summary>
+        /// Parse rich-text markup. An input field turns this off on the label
+        /// it owns: text the user typed is text, and a name with an angle
+        /// bracket in it is not a tag.
+        /// </summary>
+        public bool RichText
+        {
+            get => _richText;
+            set
+            {
+                if (_richText == value) return;
+                _richText = value;
+                InvalidateText();
+            }
+        }
+
         /// <summary>Shifts the drawn text inside the box (used for scrolling an input field).</summary>
         public Vector2 ScrollOffset
         {
