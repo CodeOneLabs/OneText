@@ -529,6 +529,62 @@ namespace HappyText.Tests
             Assert.IsTrue(movedDuring, "the wave never ran at all");
         }
 
+        // ------------------------------------------------------- new effects
+
+        [Test]
+        public void Pop_OvershootsPastFullSize_ThenSettlesExactly()
+        {
+            var effect = BuiltInEffects.Create("pop",
+                RichTextParser.ParseEffectParameters(""));
+            bool overshot = false;
+            for (float t = 0.01f; t < 0.25f; t += 0.01f)
+            {
+                var output = effect.Evaluate(new TextEffectInput(t, 0, 1, 1f, t, Vector2.zero));
+                overshot |= output.Scale.x > 1.01f;
+            }
+            Assert.IsTrue(overshot, "pop without an overshoot is just swell");
+            var settled = effect.Evaluate(new TextEffectInput(9f, 0, 1, 1f, 9f, Vector2.zero));
+            Assert.AreEqual(1f, settled.Scale.x, 0.0001f, "must settle at exactly full size");
+            Assert.AreEqual(1f, settled.Tint.a, 0.0001f);
+        }
+
+        [Test]
+        public void Drop_LandsExactlyHome_AndStretchKeepsAntiphase()
+        {
+            var drop = BuiltInEffects.Create("drop",
+                RichTextParser.ParseEffectParameters(""));
+            var start = drop.Evaluate(new TextEffectInput(0f, 0, 1, 1f, 0f, Vector2.zero));
+            Assert.Greater(start.Translate.y, 5f, "a drop starts above its line");
+            var landed = drop.Evaluate(new TextEffectInput(9f, 0, 1, 1f, 9f, Vector2.zero));
+            Assert.AreEqual(0f, landed.Translate.y, 0.0001f, "and ends exactly on it");
+
+            var stretch = BuiltInEffects.Create("stretch",
+                RichTextParser.ParseEffectParameters(""));
+            var squashed = stretch.Evaluate(new TextEffectInput(0.26f, 0, 1, 1f, 0.26f, Vector2.zero));
+            Assert.AreEqual(2f, squashed.Scale.x + squashed.Scale.y, 0.0001f,
+                "x and y move in antiphase about 1");
+            Assert.AreNotEqual(squashed.Scale.x, squashed.Scale.y, "it does actually stretch");
+        }
+
+        [Test]
+        public void Glitch_IsDeterministic_AndMostlyStill()
+        {
+            var effect = BuiltInEffects.Create("glitch",
+                RichTextParser.ParseEffectParameters(""));
+            int torn = 0, samples = 200;
+            for (int i = 0; i < samples; i++)
+            {
+                var input = new TextEffectInput(i * 0.037f, i % 7, 7, 1f, i * 0.037f, Vector2.zero);
+                var a = effect.Evaluate(input);
+                var b = effect.Evaluate(input);
+                Assert.AreEqual(a.Translate, b.Translate,
+                    "same input must tear the same way — a paused game must not twitch");
+                if (Mathf.Abs(a.Translate.x) > 0.001f) torn++;
+            }
+            Assert.Greater(torn, 0, "it never glitched at all");
+            Assert.Less(torn, samples / 2, "a glitch that is mostly on is just a shake");
+        }
+
         [Test]
         public void ForParameter_DoesNotLimitOtherStackedEffects()
         {
