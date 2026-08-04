@@ -313,21 +313,24 @@
       </div>
     </div>
 
-    <figure>
-      <img src="assets/vs-tmp.png" alt="Arabic, Hindi, Thai, Korean and an emoji ZWJ sequence rendered by TextMeshPro and by OneText, side by side">
-      <figcaption>
-        Same string. Same font. Same box. Only the engine differs &mdash; rendered in
-        Unity, headless, from this repository, each column clipped to the box it was
-        given. <b>Korean needs no rescue, and the table says so. Neither does Arabic.
-        The difference is everything in between.</b>
-      </figcaption>
-    </figure>
   </header>
 
   <section class="statement">
-    <div class="pin"><p>Text is everywhere.<br>
-    <span class="g">Correct text is rare.</span></p></div>
+    <div class="pin"><p>Your engine speaks English.<br>
+    <span class="g">Your players don't.</span></p></div>
   </section>
+
+  <!-- The receipts for the sentence above: the same strings through both
+       engines, straight out of the corridor. -->
+  <figure>
+    <img src="assets/vs-tmp.png" alt="Arabic, Hindi, Thai, Korean and an emoji ZWJ sequence rendered by TextMeshPro and by OneText, side by side">
+    <figcaption>
+      Same string. Same font. Same box. Only the engine differs &mdash; rendered in
+      Unity, headless, from this repository, each column clipped to the box it was
+      given. <b>Korean needs no rescue, and the table says so. Neither does Arabic.
+      The difference is everything in between.</b>
+    </figcaption>
+  </figure>
 
   <!-- ================= PERFORMANCE ================= -->
   <section id="perf">
@@ -1169,7 +1172,7 @@ function buildDrift() {
       }
     });
   }, { rootMargin: '0px 0px -12% 0px' });
-  document.querySelectorAll('section:not(.statement) > *, header > figure')
+  document.querySelectorAll('section:not(.statement) > *, .wrap > figure')
     .forEach(function (el) { el.classList.add('reveal'); io.observe(el); });
 })();
 </script>
