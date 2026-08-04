@@ -1,10 +1,10 @@
-using HappyText.Editor;
+using OneText.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// The window, opened and drawn.
@@ -29,10 +29,10 @@ namespace HappyText.Tests
             if (Application.isBatchMode || !HasEditorStyles())
                 Assert.Ignore("no editor GUI skin in this session (batch mode)");
 
-            var window = ScriptableObject.CreateInstance<HappyTextHub>();
+            var window = ScriptableObject.CreateInstance<OneTextHub>();
             try
             {
-                foreach (HappyTextHub.Tab tab in System.Enum.GetValues(typeof(HappyTextHub.Tab)))
+                foreach (OneTextHub.Tab tab in System.Enum.GetValues(typeof(OneTextHub.Tab)))
                 {
                     // Twice: a layout pass and a repaint pass see different
                     // things, and the bugs live in the difference.
@@ -58,11 +58,11 @@ namespace HappyText.Tests
             }
         }
 
-        private static void Draw(HappyTextHub window, HappyTextHub.Tab tab)
+        private static void Draw(OneTextHub window, OneTextHub.Tab tab)
         {
-            var method = typeof(HappyTextHub).GetMethod("OnGUI",
+            var method = typeof(OneTextHub).GetMethod("OnGUI",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            var field = typeof(HappyTextHub).GetField("_tab",
+            var field = typeof(OneTextHub).GetField("_tab",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             field.SetValue(window, tab);
 

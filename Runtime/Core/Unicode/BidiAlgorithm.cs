@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Full UAX #9 Unicode Bidirectional Algorithm: explicit embeddings and

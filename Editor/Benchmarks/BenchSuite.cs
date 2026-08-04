@@ -3,28 +3,46 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
-namespace HappyText.Benchmarks
+namespace OneText.Benchmarks
 {
     /// <summary>
     /// Runs the compound scenarios and writes one report.
     ///
-    /// The HappyText side lives here, in the package. The TextMeshPro side
+    /// The OneText side lives here, in the package. The TextMeshPro side
     /// implements <see cref="ITextSubject"/> in the dev project and calls the
     /// same scenarios, so the package never depends on TMP — and both systems
     /// still run the identical scene, strings and frame loop.
     ///
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Benchmarks.BenchSuite.RunAll -happyOut &lt;dir&gt;
+    ///      OneText.Benchmarks.BenchSuite.RunAll -oneOut &lt;dir&gt;
     /// </summary>
     public static class BenchSuite
     {
-        public static void RunAll()
+        // Every entry point below is a command-line target that produces a
+        // number someone will quote. They all run under Burst, forced on and
+        // compiled before the work starts — see BenchScene.ForceBurst for why
+        // the editor's default would otherwise report the interpreter.
+        public static void RunAll() => UnderBurst(RunAllCore);
+        public static void Breakdown() => UnderBurst(BreakdownCore);
+        public static void BreakdownWorldSpace() => UnderBurst(BreakdownWorldSpaceCore);
+        public static void RasterizeModes() => UnderBurst(RasterizeModesCore);
+        public static void AsianLayout() => UnderBurst(AsianLayoutCore);
+        public static void WorkloadMatrix() => UnderBurst(WorkloadMatrixCore);
+
+        private static void UnderBurst(Action body)
         {
-            string outDir = GetArg("-happyOut") ??
-                Path.Combine(Path.GetTempPath(), "happytext-bench");
+            var previous = BenchScene.ForceBurst();
+            try { body(); }
+            finally { BenchScene.RestoreBurst(previous); }
+        }
+
+        private static void RunAllCore()
+        {
+            string outDir = GetArg("-oneOut") ??
+                Path.Combine(Path.GetTempPath(), "onetext-bench");
             var runs = new List<BenchRun>();
             runs.AddRange(Run(() => Subjects()));
-            BenchReport.Write(outDir, "HappyText compound benchmarks", runs);
+            BenchReport.Write(outDir, "OneText compound benchmarks", runs);
         }
 
         /// <summary>
@@ -32,7 +50,7 @@ namespace HappyText.Benchmarks
         /// way to tell "the mesh path is slow" from "we are paying to bake
         /// glyphs nobody has seen yet" — different numbers, different fixes.
         /// </summary>
-        public static void Breakdown()
+        private static void BreakdownCore()
         {
             const int frames = 2000;
             AtlasDiagnostics.Reset();
@@ -43,7 +61,7 @@ namespace HappyText.Benchmarks
             BenchRun run;
             try
             {
-                run = BenchScenarios.ChatStream(new HappyTextSubject(
+                run = BenchScenarios.ChatStream(new OneTextSubject(
                     new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true), frames);
             }
             finally
@@ -63,7 +81,8 @@ namespace HappyText.Benchmarks
             Debug.Log($"[breakdown] C2 over {frames} frames: {totalMs:F0} ms total " +
                 $"({totalMs / frames * 1000:F0} us/frame, median {run.Median * 1000:F0} us, " +
                 $"p99 {run.P99 * 1000:F0} us)\n" +
-                $"[breakdown] {AtlasDiagnostics.Report(frames)}\n" +
+                $"[breakdown] {run.SetupNotes}\n" +
+                $"[breakdown] steady state: {AtlasDiagnostics.Report(frames)}\n" +
                 $"[breakdown] inside the rebuild ({rebuildMs:F0} ms): layout+shape {layoutMs:F0} ms, " +
                 $"glyph baking {glyphMs:F0} ms, mesh {rebuildMs - layoutMs - glyphMs:F0} ms; " +
                 $"outside it: upload {uploadMs:F0} ms, " +
@@ -74,7 +93,7 @@ namespace HappyText.Benchmarks
         /// The same breakdown for the scenario that allocates most: 200 labels
         /// rebuilding every frame, where any per-label cost is multiplied.
         /// </summary>
-        public static void BreakdownWorldSpace()
+        private static void BreakdownWorldSpaceCore()
         {
             const int frames = 600;
             AtlasDiagnostics.Reset();
@@ -85,7 +104,7 @@ namespace HappyText.Benchmarks
             BenchRun run;
             try
             {
-                run = BenchScenarios.WorldSpaceLabels(new HappyTextSubject(
+                run = BenchScenarios.WorldSpaceLabels(new OneTextSubject(
                     new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true), frames);
             }
             finally
@@ -95,7 +114,60 @@ namespace HappyText.Benchmarks
             }
 
             Debug.Log($"[breakdown] C3 over {frames} frames: median {run.Median * 1000:F0} us, " +
-                $"p99 {run.P99 * 1000:F0} us\n[breakdown] {AtlasDiagnostics.Report(frames)}");
+                $"p99 {run.P99 * 1000:F0} us\n" +
+                $"[breakdown] {run.SetupNotes}\n" +
+                $"[breakdown] steady state: {AtlasDiagnostics.Report(frames)}");
+        }
+
+        /// <summary>
+        /// The workload matrix: rebuild count against glyph novelty, at a fixed
+        /// string length, with the per-stage breakdown printed for each cell.
+        ///
+        /// Three different bottlenecks have been measured in this engine and
+        /// each wants a different fix — a layout fast path for many short
+        /// rebuilds, inline rasterization for a trickle of unseen glyphs, a
+        /// parallel layout pre-pass for rebuild counts in general. A fix is only
+        /// worth landing if it moves the cell it was aimed at, and only safe to
+        /// land if it leaves the others where they were. One scenario cannot
+        /// show either, because C2 and C3 each vary both axes at once.
+        ///
+        /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
+        ///      OneText.Benchmarks.BenchSuite.WorkloadMatrix
+        /// </summary>
+        private static void WorkloadMatrixCore()
+        {
+            const int frames = 600, labels = 200;
+            var previousFilter = UnityEngine.Debug.unityLogger.filterLogType;
+
+            foreach (var cell in new[]
+            {
+                (Name: "few rebuilds, warm atlas",  Rebuilds:  5, Reuse: 1f),
+                (Name: "many rebuilds, warm atlas", Rebuilds: 50, Reuse: 1f),
+                (Name: "few rebuilds, new glyphs",  Rebuilds:  5, Reuse: 0f),
+                (Name: "many rebuilds, new glyphs", Rebuilds: 50, Reuse: 0f),
+            })
+            {
+                AtlasDiagnostics.Reset();
+                AtlasDiagnostics.Enabled = true;
+                UnityEngine.Debug.unityLogger.filterLogType = LogType.Assert;
+                BenchRun run;
+                try
+                {
+                    run = BenchScenarios.Churn(new OneTextSubject(
+                            new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true),
+                        cell.Name, frames, labels, cell.Rebuilds, cell.Reuse);
+                }
+                finally
+                {
+                    UnityEngine.Debug.unityLogger.filterLogType = previousFilter;
+                    AtlasDiagnostics.Enabled = false;
+                }
+
+                Debug.Log($"[matrix] {cell.Name}: median {run.Median * 1000:F0} us, " +
+                    $"p99 {run.P99 * 1000:F0} us, {cell.Rebuilds} rebuilds/frame, reuse {cell.Reuse:F0}\n" +
+                    $"[matrix]   {run.SetupNotes}\n" +
+                    $"[matrix]   steady: {AtlasDiagnostics.Report(frames)}");
+            }
         }
 
         /// <summary>
@@ -103,7 +175,7 @@ namespace HappyText.Benchmarks
         /// scheduler, so the fixed cost of scheduling can be separated from the
         /// distance-field work itself.
         /// </summary>
-        public static void RasterizeModes()
+        private static void RasterizeModesCore()
         {
             string path = BenchFonts.CjkPath;
             if (path == null)
@@ -184,9 +256,9 @@ namespace HappyText.Benchmarks
         /// rules are settings, and a setting nobody turned on should be free.
         ///
         /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-        ///      HappyText.Benchmarks.BenchSuite.AsianLayout
+        ///      OneText.Benchmarks.BenchSuite.AsianLayout
         /// </summary>
-        public static void AsianLayout()
+        private static void AsianLayoutCore()
         {
             string path = BenchFonts.CjkPath;
             if (path == null)
@@ -255,19 +327,41 @@ namespace HappyText.Benchmarks
             return watch.Elapsed.TotalMilliseconds;
         }
 
-        /// <summary>The HappyText variants under test: two budgets, prewarm on and off.</summary>
+        /// <summary>The OneText variants under test: two budgets, prewarm on and off.</summary>
         public static IEnumerable<Func<ITextSubject>> Subjects()
         {
-            yield return () => new HappyTextSubject(
+            yield return () => new OneTextSubject(
                 new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 });
-            yield return () => new HappyTextSubject(
+            yield return () => new OneTextSubject(
                 new GlyphAtlasSettings { TextureSize = 1024, LayerCount = 4 }, prewarm: true);
-            yield return () => new HappyTextSubject(
+            yield return () => new OneTextSubject(
                 new GlyphAtlasSettings { TextureSize = 2048, LayerCount = 4 }, prewarm: true);
         }
 
         /// <summary>
         /// Every scenario for every subject. Subjects are built fresh per run so
+        /// <summary>
+        /// Pays the synchronous Burst compile once, before anything is timed.
+        ///
+        /// Forcing synchronous compilation moves the stall from "somewhere in
+        /// the background" to "the first dispatch", and the first dispatch would
+        /// otherwise be inside a measured frame — where it lands in the max
+        /// column, which is the column these benchmarks exist to report. The
+        /// atlas here is thrown away so it cannot warm anything else either.
+        /// </summary>
+        private static void WarmBurst()
+        {
+            string path = BenchFonts.CjkPath;
+            if (path == null) return;
+            using var font = FontData.Load(System.IO.File.ReadAllBytes(path));
+            using var atlas = new GlyphAtlas();
+            for (int cp = 0xAC00; cp < 0xAC00 + 32; cp++)
+            {
+                uint glyph = font.NominalGlyph(cp);
+                if (glyph != 0) atlas.GetOrAdd(font, glyph, 24f);
+            }
+        }
+
         /// one scenario cannot warm the atlas for the next.
         /// </summary>
         public static List<BenchRun> Run(Func<IEnumerable<Func<ITextSubject>>> subjects, int repeats = 3)
@@ -278,6 +372,11 @@ namespace HappyText.Benchmarks
             // enough to distort what is being timed.
             var previousFilter = UnityEngine.Debug.unityLogger.filterLogType;
             UnityEngine.Debug.unityLogger.filterLogType = LogType.Assert;
+            // Here rather than only at the entry points: the dev project's
+            // OneText-vs-TMP suite calls this method directly, and it is the
+            // one whose numbers get quoted.
+            var previousBurst = BenchScene.ForceBurst();
+            WarmBurst();
             try
             {
                 foreach (var make in subjects())
@@ -290,6 +389,7 @@ namespace HappyText.Benchmarks
             finally
             {
                 UnityEngine.Debug.unityLogger.filterLogType = previousFilter;
+                BenchScene.RestoreBurst(previousBurst);
             }
             return runs;
         }

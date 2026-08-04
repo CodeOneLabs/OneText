@@ -1,10 +1,10 @@
 using System;
 using UnityEngine;
 using UnityEngine.UI;
-using HappyText.UGUI;
-using HappyText.Unicode;
+using OneText.UGUI;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Renders text to a texture with no scene, for editor windows that want to
@@ -24,7 +24,7 @@ namespace HappyText.Editor
     {
         private Camera _camera;
         private GameObject _canvasGo;
-        private HappyTextLabel _label;
+        private OneTextLabel _label;
         private RenderTexture _target;
         private int _width, _height;
 
@@ -41,7 +41,7 @@ namespace HappyText.Editor
         /// window has to handle anyway — a project without a default font is
         /// the state every project starts in.
         /// </summary>
-        public Texture2D Render(string text, HappyFontAsset font, string language, float fontSize,
+        public Texture2D Render(string text, OneFontAsset font, string language, float fontSize,
             int width, int height, TextWrap wrap, TextAlignment alignment, Color? color = null)
         {
             width = Mathf.Clamp(width, 8, 2048);
@@ -95,7 +95,7 @@ namespace HappyText.Editor
             _width = width;
             _height = height;
 
-            var cameraGo = new GameObject("HappyText Preview Camera")
+            var cameraGo = new GameObject("OneText Preview Camera")
             {
                 hideFlags = HideFlags.HideAndDontSave,
             };
@@ -110,7 +110,7 @@ namespace HappyText.Editor
             };
             _camera.targetTexture = _target;
 
-            _canvasGo = new GameObject("HappyText Preview Canvas")
+            _canvasGo = new GameObject("OneText Preview Canvas")
             {
                 hideFlags = HideFlags.HideAndDontSave,
             };
@@ -123,13 +123,13 @@ namespace HappyText.Editor
             // Explicit components: batch-mode AddComponent does not honour
             // RequireComponent inherited through a base class, and an editor
             // window can be opened in batch mode by a proof generator.
-            var labelGo = new GameObject("HappyText Preview Label",
+            var labelGo = new GameObject("OneText Preview Label",
                 typeof(RectTransform), typeof(CanvasRenderer))
             {
                 hideFlags = HideFlags.HideAndDontSave,
             };
             labelGo.transform.SetParent(_canvasGo.transform, false);
-            _label = labelGo.AddComponent<HappyTextLabel>();
+            _label = labelGo.AddComponent<OneTextLabel>();
             var rectTransform = _label.rectTransform;
             rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
             rectTransform.anchorMax = new Vector2(0.5f, 0.5f);

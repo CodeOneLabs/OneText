@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
-using HappyText.Unicode;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     public enum DoctorSeverity
     {
@@ -113,7 +113,7 @@ namespace HappyText.Editor
                     Severity = DoctorSeverity.Error,
                     Rule = "no-font",
                     Message = "no font to check against — assign a default font in " +
-                              "Project Settings > HappyText.",
+                              "Project Settings > OneText.",
                 });
                 return report;
             }
@@ -132,7 +132,7 @@ namespace HappyText.Editor
         public static FontStack ProjectFontStack()
         {
             var stack = new FontStack();
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             if (settings == null) return stack;
             if (settings.DefaultFont != null)
                 stack.Add(settings.DefaultFont.Font, settings.DefaultFont.Language);
@@ -304,7 +304,7 @@ namespace HappyText.Editor
                         Rule = "missing-dictionary",
                         Message = $"this project ships {script} text and no {script} word list is " +
                                   "installed, so it will wrap at arbitrary characters. Import one in " +
-                                  "Window > HappyText > Hub > Dictionaries.",
+                                  "Window > OneText > Hub > Dictionaries.",
                         Locale = where.Locale,
                         Key = where.Key,
                         Source = where.Source,
@@ -332,7 +332,7 @@ namespace HappyText.Editor
                     Rule = "dictionary-coverage",
                     Message = $"{script}: the installed word list ({words.WordCount:n0} words) segments " +
                               $"only {coverage:P1} of this project's {script} text. Import the full " +
-                              "ICU dictionary in Window > HappyText > Hub > Dictionaries.",
+                              "ICU dictionary in Window > OneText > Hub > Dictionaries.",
                     Locale = where.Locale,
                     Key = where.Key,
                     Source = where.Source,
@@ -344,7 +344,7 @@ namespace HappyText.Editor
         // ------------------------------------------------------------- CI
 
         /// <summary>
-        /// Batch-mode entry point. Folders come from <c>-happyStrings a,b</c>,
+        /// Batch-mode entry point. Folders come from <c>-oneStrings a,b</c>,
         /// or from the folders the project's charsets already scan — a project
         /// that told the Hub where its strings are should not have to tell CI
         /// again.
@@ -352,12 +352,12 @@ namespace HappyText.Editor
         /// Exits 1 on any error, so a merge can depend on it.
         ///
         /// Unity -batchmode -projectPath &lt;p&gt; -executeMethod
-        ///     HappyText.Editor.TextDoctor.RunFromCommandLine [-happyStrings Assets/Localization]
+        ///     OneText.Editor.TextDoctor.RunFromCommandLine [-oneStrings Assets/Localization]
         /// </summary>
         public static void RunFromCommandLine()
         {
             var folders = new List<string>();
-            string argument = GetArg("-happyStrings");
+            string argument = GetArg("-oneStrings");
             if (!string.IsNullOrEmpty(argument))
                 folders.AddRange(argument.Split(','));
             else
@@ -367,7 +367,7 @@ namespace HappyText.Editor
 
             if (folders.Count == 0)
             {
-                Debug.LogError("HappyText Doctor: no string folders to check. Pass -happyStrings " +
+                Debug.LogError("OneText Doctor: no string folders to check. Pass -oneStrings " +
                     "<folder>[,<folder>], or set source folders on a charset asset.");
                 EditorApplication.Exit(2);
                 return;
@@ -376,7 +376,7 @@ namespace HappyText.Editor
             var report = Run(folders);
             foreach (var finding in report.Findings)
             {
-                string line = $"HappyText Doctor {finding}";
+                string line = $"OneText Doctor {finding}";
                 switch (finding.Severity)
                 {
                     case DoctorSeverity.Error: Debug.LogError(line); break;
@@ -385,7 +385,7 @@ namespace HappyText.Editor
                 }
             }
 
-            Debug.Log($"HappyText Doctor: {report.Summary()}");
+            Debug.Log($"OneText Doctor: {report.Summary()}");
             EditorApplication.Exit(report.Passed ? 0 : 1);
         }
 

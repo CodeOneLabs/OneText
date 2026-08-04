@@ -92,7 +92,7 @@ def main():
         "styleName": "Regular",
         "psName": "LoclRegional-Regular",
         "licenseDescription":
-            "Authored for the HappyText test suite. Same licence as HappyText (MIT).",
+            "Authored for the OneText test suite. Same licence as OneText (MIT).",
     })
     builder.setupOS2(sTypoAscender=880, sTypoDescender=-120,
                      usWinAscent=880, usWinDescent=120)

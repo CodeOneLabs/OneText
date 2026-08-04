@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OneText · Correct text rendering should not be a paid feature</title>
+<meta name="description" content="A free, MIT-licensed text engine for Unity uGUI. HarfBuzz shaping, bidi, SDF rendering, rich text, colour emoji, animation and an IME-correct input field — in the box, not sold as add-ons.">
+<style>
+  :root {
+    --bg: #07090b;
+    --panel: #0c1013;
+    --panel-2: #10161a;
+    --line: rgba(126,231,180,0.15);
+    --line-hi: rgba(126,231,180,0.32);
+    --ink: #d6e5dd;
+    --ink-dim: rgba(214,229,221,0.58);
+    --ink-faint: rgba(214,229,221,0.32);
+    --green: #7ee7b4;
+    --amber: #ffcc66;
+    --violet: #b39dff;
+    --red: #ff7b72;
+    --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--mono);
+         font-size: 13.5px; line-height: 1.7; overflow-x: hidden; }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.45;
+    background-image: repeating-linear-gradient(0deg, rgba(126,231,180,0.03) 0 1px, transparent 1px 3px);
+  }
+  img { max-width: 100%; display: block; }
+  a { color: var(--green); }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+
+  nav { display: flex; align-items: center; gap: 20px; padding: 14px 0;
+        border-bottom: 1px solid var(--line); font-size: 12px; letter-spacing: 0.09em;
+        flex-wrap: wrap; }
+  nav b { color: var(--green); }
+  nav a { color: var(--ink-dim); text-decoration: none; }
+  nav a:hover { color: var(--green); }
+  nav .spacer { flex: 1; }
+  nav .badge { color: var(--ink-faint); }
+
+  /* ==== hero: the sentence, then the proof ==== */
+  header { padding: 62px 0 10px; }
+  h1 { font-size: clamp(24px, 3.6vw, 40px); line-height: 1.18; letter-spacing: -0.025em;
+       font-weight: 700; max-width: 20ch; }
+  h1 span { color: var(--green); }
+  .sub { color: var(--ink-dim); margin-top: 20px; max-width: 640px; font-size: 14px; }
+  .sub b { color: var(--ink); font-weight: 400; }
+
+  .cta { display: flex; gap: 10px; margin-top: 26px; flex-wrap: wrap; align-items: center; }
+  .btn { display: inline-block; border: 1px solid var(--line-hi); color: var(--green);
+         text-decoration: none; padding: 8px 16px; font-size: 12.5px; letter-spacing: 0.08em; }
+  .btn:hover { background: rgba(126,231,180,0.1); }
+  .btn.ghost { border-color: var(--line); color: var(--ink-dim); }
+  .cta .meta { color: var(--ink-faint); font-size: 11.5px; letter-spacing: 0.08em; }
+
+  figure { margin-top: 34px; border: 1px solid var(--line); background: var(--panel); }
+  figcaption { padding: 11px 16px; border-top: 1px solid var(--line); font-size: 11.5px;
+               color: var(--ink-faint); letter-spacing: 0.05em; }
+  figcaption b { color: var(--ink-dim); font-weight: 400; }
+
+  /* ==== sections ==== */
+  section { padding: 52px 0; border-top: 1px solid var(--line); margin-top: 46px; }
+  h2 { font-size: 19px; margin-bottom: 6px; letter-spacing: -0.01em; }
+  h2::before { content: "## "; color: var(--green); }
+  .lede { color: var(--ink-dim); font-size: 13.5px; max-width: 680px; margin-bottom: 24px; }
+
+  pre { background: var(--panel); border: 1px solid var(--line); padding: 16px 18px;
+        overflow-x: auto; font-size: 12.5px; line-height: 1.8; }
+  pre .c { color: var(--ink-faint); }
+  pre .g { color: var(--green); }
+  pre .v { color: var(--violet); }
+  pre .s { color: var(--amber); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+  .step { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+          color: var(--ink-faint); margin-bottom: 8px; }
+
+  /* ==== box list ==== */
+  .box { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+         gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .box > div { background: var(--panel); padding: 16px 18px; }
+  .box h3 { font-size: 13.5px; font-weight: 700; margin-bottom: 5px; }
+  .box h3 em { font-style: normal; color: var(--green); }
+  .box p { font-size: 12.5px; color: var(--ink-dim); line-height: 1.65; }
+  .box .free { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+               color: var(--violet); display: block; margin-top: 7px; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  th { color: var(--green); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
+  td { color: var(--ink-dim); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .pass { color: var(--green); }
+  .wip { color: var(--amber); }
+  tr:hover td { background: rgba(126,231,180,0.035); }
+
+  /* the multiplier callout, and the tab strip over the scenarios */
+  .ratio { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap;
+           border: 1px solid var(--line); background: var(--panel);
+           padding: 22px 24px; margin: 22px 0 6px; }
+  .ratio b { font-size: clamp(46px, 8vw, 76px); line-height: 0.9; color: var(--green);
+             font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+  .ratio div { font-size: 12.5px; color: var(--ink-dim); line-height: 1.7; }
+  .ratio div em { font-style: normal; color: var(--ink); display: block;
+                  font-size: 13.5px; margin-bottom: 3px; }
+  .ratio .vs { font-variant-numeric: tabular-nums; }
+
+  .tabs { display: flex; gap: 2px; margin: 26px 0 0; flex-wrap: wrap; }
+  .tabs button { font: inherit; font-size: 11.5px; letter-spacing: 0.06em;
+                 background: transparent; color: var(--ink-faint); cursor: pointer;
+                 border: 1px solid var(--line); border-bottom: none;
+                 padding: 8px 14px; }
+  .tabs button[aria-selected="true"] { color: var(--green); background: var(--panel); }
+  .tabs button:hover { color: var(--ink); }
+  .panel[hidden] { display: none; }
+  td.win { color: var(--green); font-variant-numeric: tabular-nums; text-align: right; }
+  td.tie { color: var(--ink-faint); font-variant-numeric: tabular-nums; text-align: right; }
+  td.lose { color: var(--amber); font-variant-numeric: tabular-nums; text-align: right; }
+
+  .note { border-left: 2px solid var(--amber); padding: 12px 16px; margin-top: 20px;
+          font-size: 12.5px; color: var(--ink-dim); background: var(--panel); }
+  .note b { color: var(--ink); }
+
+  footer { padding: 34px 0 64px; color: var(--ink-faint); font-size: 11.5px; letter-spacing: 0.06em; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <nav>
+    <b>onetext</b>
+    <a href="#install">install</a><a href="#box">in the box</a><a href="#migrate">migrate</a>
+    <a href="#correct">correctness</a><a href="#perf">performance</a><a href="#status">status</a>
+    <span class="spacer"></span>
+    <span class="badge">MIT · Unity 2021.3+</span>
+  </nav>
+
+  <header>
+    <h1>Correct text rendering<br>should not be a <span>paid feature</span>.</h1>
+    <p class="sub">
+      OneText is a free, open-source text engine for Unity. It is a
+      <b>drop-in uGUI component</b>: give it a font and a string, and Thai marks stack,
+      Devanagari reorders, Arabic joins, emoji sequences stay one glyph. Rich text,
+      animation and an IME-correct input field are in the same package — not sold
+      separately.
+    </p>
+    <div class="cta">
+      <a class="btn" href="#install">Install</a>
+      <a class="btn ghost" href="https://github.com/CodeOneLabs/OneText">GitHub</a>
+      <span class="meta">MIT · no pro tier · no paid modules</span>
+    </div>
+
+    <figure>
+      <img src="assets/vs-tmp.png" alt="Arabic, Hindi, Thai, Korean and an emoji ZWJ sequence rendered by TextMeshPro and by OneText, side by side">
+      <figcaption>
+        Rendered in Unity, headless, from the repository. The same string, the same font
+        file, the same box — only the engine differs. Each column is clipped to its own
+        box, so whatever overflows is that engine's problem.
+        <b>Korean needs no rescue and the table says so: precomposed syllables shape
+        identically in both. Arabic, too — the difference is the three rows above and
+        below it.</b>
+      </figcaption>
+    </figure>
+  </header>
+
+  <!-- ================= INSTALL ================= -->
+  <section id="install">
+    <h2>install</h2>
+    <p class="lede">A UPM package. No atlas to bake, no charset to declare up front.</p>
+
+    <div class="two">
+      <div>
+        <div class="step">1 · add the package</div>
+<pre><span class="c">// Packages/manifest.json</span>
+{
+  "dependencies": {
+    <span class="g">"com.onetext.core"</span>: <span class="s">"https://github.com/CodeOneLabs/OneText.git"</span>
+  }
+}</pre>
+      </div>
+      <div>
+        <div class="step">2 · put a label on a canvas</div>
+<pre><span class="c">// or: Add Component &gt; OneText &gt; Label</span>
+var label = go.AddComponent&lt;<span class="v">OneTextLabel</span>&gt;();
+label.SetFont(File.ReadAllBytes(path));
+label.FontSize = <span class="s">38</span>;
+label.Text = <span class="s">"สวัสดีชาวโลก"</span>;</pre>
+      </div>
+    </div>
+
+    <div class="two" style="margin-top:16px">
+      <div>
+        <div class="step">fallback fonts, in one call</div>
+<pre>label.SetFont(latin, arabic, thai, emoji);
+label.Language = <span class="s">"ja"</span>;   <span class="c">// locl: Han unification</span>
+label.CjkLatinSpacing = <span class="v">true</span>;
+label.PunctuationCompression = <span class="v">true</span>;</pre>
+      </div>
+      <div>
+        <div class="step">typewriter, without a coroutine</div>
+<pre>label.CharactersPerSecond = <span class="s">28</span>;
+label.RevealGranularity = <span class="v">Syllable</span>;
+label.SkipToEnd();      <span class="c">// the mash-to-skip button</span>
+label.RestartReveal();</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= IN THE BOX ================= -->
+  <section id="box">
+    <h2>in the box</h2>
+    <p class="lede">
+      The competing asset sells text editing as a separate paid module. Here is what
+      ships in this one package, under MIT, with no tier above it.
+    </p>
+    <div class="box">
+      <div>
+        <h3>Shaping &amp; <em>bidi</em></h3>
+        <p>HarfBuzz GSUB/GPOS and the full UAX #9 algorithm. Arabic, Devanagari, Thai,
+           Khmer, Myanmar, Tibetan and the rest — contextual forms, reordering, mark
+           stacking.</p>
+        <span class="free">M1–M4 · done</span>
+      </div>
+      <div>
+        <h3>Rich text &amp; <em>emoji</em></h3>
+        <p>Markup with named styles — edit one asset and every label follows. Inline
+           sprites and colour emoji, including ZWJ sequences, flags and skin tones.</p>
+        <span class="free">M8 · done</span>
+      </div>
+      <div>
+        <h3>Text <em>animation</em></h3>
+        <p>Typewriter that steps by grapheme, orthographic cluster or syllable, with
+           per-punctuation pauses for CJK and Thai, <code>&lt;wait=&gt;</code>, skip and a
+           per-unit callback. Per-cluster effects and a custom-effect API.</p>
+        <span class="free">M9 · done</span>
+      </div>
+      <div>
+        <h3>Asian <em>typography</em></h3>
+        <p>Locale-aware fallback and <code>locl</code> for Han unification, kinsoku
+           tailorings, punctuation compression, CJK–Latin spacing, dictionary line
+           breaking for Thai/Lao/Khmer/Burmese, and a Korean josa tag.</p>
+        <span class="free">M10 · done</span>
+      </div>
+      <div>
+        <h3>An input field that <em>survives an IME</em></h3>
+        <p>Inline composition drawn at the caret with a Japanese clause highlight. No
+           syllable lost or doubled when focus moves. Input Manager, Input System and
+           the mobile soft keyboard.</p>
+        <span class="free">M12 · done</span>
+      </div>
+      <div>
+        <h3>Outline, shadow, <em>glow</em></h3>
+        <p>The other half of what people buy TMP material presets for. Parameters ride
+           per-vertex in channels that were already paid for, so a decorated label and a
+           plain one still share one material and one draw call — no preset forks the
+           batch.</p>
+        <span class="free">M14 · done</span>
+      </div>
+      <div>
+        <h3>The <em>Hub</em></h3>
+        <p>One window for fonts, charsets, dictionary import with before/after coverage,
+           atlas occupancy and budget advice, a string gallery that flags overflow per
+           locale, and Doctor — a renderability lint that exits 1 so CI can fail a merge.</p>
+        <span class="free">M11 · done</span>
+      </div>
+    </div>
+
+    <figure>
+      <img src="assets/gallery.png" alt="The Hub's string gallery: every localised string in its box, overflow framed in red">
+      <figcaption>
+        The string gallery, rendered headlessly by the package itself: every localised
+        string in the box it has to live in, overflow framed in red with the width it
+        actually needs. <b>The pass this replaces is opening every screen in every
+        language, by hand.</b>
+      </figcaption>
+    </figure>
+
+    <figure>
+      <img src="assets/decorations.png" alt="The same string drawn plain, outlined, shadowed, glowing and both at once, plus an outlined Arabic line">
+      <figcaption>
+        Every row above is one material, one canvas, one draw call. <b>The Arabic line is
+        the one that matters: the outline follows the joined contour because the cluster
+        was rasterized as a single merged field — a per-glyph outline shows a seam at
+        every join.</b>
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ================= MIGRATE ================= -->
+  <section id="migrate">
+    <h2>migrating from textmeshpro</h2>
+    <p class="lede">
+      It is a <code>MaskableGraphic</code>, so it behaves the way a uGUI component is
+      expected to: <code>RectTransform</code>, layout groups, <code>ContentSizeFitter</code>,
+      masks and raycasting all work. Migrating a label should feel boring.
+    </p>
+    <table>
+      <tr><th>TextMeshPro</th><th>OneText</th><th>note</th></tr>
+      <tr><td><code>TextMeshProUGUI</code></td><td><code>OneTextLabel</code></td><td>same component slot</td></tr>
+      <tr><td><code>.text</code></td><td><code>.Text</code></td><td>—</td></tr>
+      <tr><td><code>.fontSize</code></td><td><code>.FontSize</code></td><td>—</td></tr>
+      <tr><td><code>.font</code> (baked asset)</td><td><code>.SetFont(bytes, …fallbacks)</code></td><td>no atlas to bake first</td></tr>
+      <tr><td><code>.enableWordWrapping</code></td><td><code>.Wrap</code></td><td><code>NoWrap</code> / <code>Wrap</code></td></tr>
+      <tr><td><code>TMP_InputField</code></td><td><code>OneTextInputField</code></td><td>composition is handled, not worked around</td></tr>
+      <tr><td>fallback font list per asset</td><td>one call, one shared atlas</td><td>fallbacks do not split the draw</td></tr>
+    </table>
+  </section>
+
+  <!-- ================= CORRECTNESS ================= -->
+  <section id="correct">
+    <h2>correctness, as a number</h2>
+    <p class="lede">
+      Unicode publishes conformance data for its algorithms. All of it runs in CI on
+      every commit, against Unicode 17.0.0.
+    </p>
+    <table>
+      <tr><th>suite</th><th>standard</th><th class="num">cases</th><th>result</th></tr>
+      <tr><td>BidiTest</td><td>UAX #9 · by class</td><td class="num">770,241</td><td class="pass">PASS</td></tr>
+      <tr><td>BidiCharacterTest</td><td>UAX #9 · by character</td><td class="num">91,707</td><td class="pass">PASS</td></tr>
+      <tr><td>LineBreakTest</td><td>UAX #14</td><td class="num">19,338</td><td class="pass">PASS</td></tr>
+      <tr><td>emoji-test</td><td>UTS #51</td><td class="num">3,781</td><td class="pass">PASS</td></tr>
+      <tr><td>WordBreakTest</td><td>UAX #29</td><td class="num">1,944</td><td class="pass">PASS</td></tr>
+      <tr><td>GraphemeBreakTest</td><td>UAX #29</td><td class="num">766</td><td class="pass">PASS</td></tr>
+      <tr><td>SentenceBreakTest</td><td>UAX #29</td><td class="num">512</td><td class="pass">PASS</td></tr>
+      <tr><td><b>every official suite</b></td><td>no exceptions</td><td class="num"><b>888,289</b></td><td class="pass">PASS</td></tr>
+    </table>
+    <p class="lede" style="margin-top:22px">
+      And once more against fonts rather than tables: every assigned, renderable
+      codepoint in Unicode 17.0.0, through shaping, outline extraction, SDF
+      rasterization and atlas placement.
+    </p>
+<pre><span class="g">[coverage]</span> shaped 159,631/159,631 codepoints, 177,400 glyphs, 0 threw; 53 s
+<span class="g">[coverage]</span> 155,496 of 159,631 have a glyph in 213 fonts (97.41 %)
+<span class="g">[coverage]</span> 155,496 outlines read, 66 blank, 0 malformed
+<span class="s">[coverage]</span> 4,135 uncovered (2.59 %) — three blocks added in Unicode 16–17,
+            for which no free font exists yet</pre>
+  </section>
+
+  <!-- ================= PERFORMANCE ================= -->
+  <section id="perf">
+    <h2>performance</h2>
+    <p class="lede">
+      Apple M4 Pro, Unity 6000.0.77, Burst compiled ahead of the run, null graphics
+      device, both engines driving the identical scene, strings and frame loop.
+      Median of 3 repetitions per cell, chosen by p99. Medians are mostly a tie.
+      What a player feels is the frame that arrives late.
+    </p>
+
+    <div class="ratio">
+      <b>51&times;</b>
+      <div>
+        <em>the worst frame, when a language pack lands</em>
+        A live-service HUD switches language a third of the way in and floods the atlas
+        with glyphs nobody has seen. <span class="vs">6.9 ms against 351.8 ms</span> —
+        twenty-one frames a player watches disappear.
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" aria-controls="p-ui">global ui</button>
+      <button role="tab" aria-selected="false" aria-controls="p-chat">chat stream</button>
+      <button role="tab" aria-selected="false" aria-controls="p-world">world-space</button>
+      <button role="tab" aria-selected="false" aria-controls="p-novel">unseen glyphs</button>
+    </div>
+
+    <div class="panel" id="p-ui" role="tabpanel">
+      <table>
+        <tr><th>global ui &mdash; 60 labels, language switch</th><th class="num">OneText</th><th class="num">TMP dynamic</th><th class="num">&nbsp;</th></tr>
+        <tr><td>median</td><td class="num">0.446 ms</td><td class="num">0.454 ms</td><td class="tie">tie</td></tr>
+        <tr><td>p99</td><td class="num">1.385 ms</td><td class="num">14.438 ms</td><td class="win">10&times;</td></tr>
+        <tr><td>worst frame</td><td class="num">6.875 ms</td><td class="num">351.800 ms</td><td class="win">51&times;</td></tr>
+        <tr><td>draw calls</td><td class="num">1</td><td class="num">5</td><td class="win">5&times;</td></tr>
+      </table>
+    </div>
+
+    <div class="panel" id="p-chat" role="tabpanel" hidden>
+      <table>
+        <tr><th>chat stream &mdash; 30 lines, CJK churn</th><th class="num">OneText</th><th class="num">TMP dynamic</th><th class="num">TMP static</th></tr>
+        <tr><td>median</td><td class="num">0.216 ms</td><td class="num">0.658 ms</td><td class="num">0.091 ms</td></tr>
+        <tr><td>p99</td><td class="num">0.480 ms</td><td class="num">10.003 ms</td><td class="num">0.126 ms</td></tr>
+        <tr><td>worst frame</td><td class="num">0.599 ms</td><td class="num">12.325 ms</td><td class="num">0.182 ms</td></tr>
+        <tr><td>draw calls</td><td class="num">1</td><td class="num">6</td><td class="num">2</td></tr>
+        <tr><td>characters it can draw</td><td class="num">100 %</td><td class="num">100 %</td><td class="lose">60 %</td></tr>
+      </table>
+      <div class="note">
+        <b>The one column TMP wins.</b> A static atlas baked over a charset fixed at
+        build time does no atlas work at all, and is 2.4&times; faster at the median here
+        &mdash; while being unable to draw two characters in five of this corpus. That is
+        not a slower renderer beating a faster one; it is a smaller job.
+      </div>
+    </div>
+
+    <div class="panel" id="p-world" role="tabpanel" hidden>
+      <table>
+        <tr><th>world-space &mdash; 200 labels, 50 retexted per frame</th><th class="num">OneText</th><th class="num">TMP dynamic</th><th class="num">&nbsp;</th></tr>
+        <tr><td>median</td><td class="num">0.630 ms</td><td class="num">0.632 ms</td><td class="tie">tie</td></tr>
+        <tr><td>p99</td><td class="num">0.814 ms</td><td class="num">0.759 ms</td><td class="lose">−7 %</td></tr>
+        <tr><td>worst frame</td><td class="num">0.933 ms</td><td class="num">0.850 ms</td><td class="lose">−10 %</td></tr>
+        <tr><td>draw calls</td><td class="num">1</td><td class="num">3</td><td class="win">3&times;</td></tr>
+      </table>
+      <div class="note">
+        <b>The scenario built to suit the other engine.</b> Short ASCII damage numbers
+        over a warm atlas: no shaping to do, no glyph to bake, nothing a correct engine
+        can be correct <em>at</em>. The frame is per-label fixed cost and nothing else,
+        which is the one shape where doing the full Unicode pipeline cannot pay for
+        itself. It used to lose by 16 %; it is now a tie on the median and a few per cent
+        behind on the tail.
+      </div>
+    </div>
+
+    <div class="panel" id="p-novel" role="tabpanel" hidden>
+      <table>
+        <tr><th>unseen glyphs &mdash; 5 labels/frame, none prebakeable</th><th class="num">OneText</th><th class="num">TMP dynamic</th><th class="num">&nbsp;</th></tr>
+        <tr><td>median</td><td class="num">1.032 ms</td><td class="num">12.380 ms</td><td class="win">12&times;</td></tr>
+        <tr><td>p99</td><td class="num">1.598 ms</td><td class="num">36.146 ms</td><td class="win">23&times;</td></tr>
+        <tr><td>worst frame</td><td class="num">4.036 ms</td><td class="num">43.836 ms</td><td class="win">11&times;</td></tr>
+        <tr><td>draw calls</td><td class="num">1</td><td class="num">8</td><td class="win">8&times;</td></tr>
+      </table>
+      <table style="margin-top:26px">
+        <tr><th>&hellip; and at 50 labels/frame</th><th class="num">OneText</th><th class="num">TMP dynamic</th><th class="num">&nbsp;</th></tr>
+        <tr><td>median</td><td class="num">11.419 ms</td><td class="num">4.384 ms</td><td class="lose">−62 %</td></tr>
+        <tr><td>p99</td><td class="num">15.142 ms</td><td class="num">191.701 ms</td><td class="win">13&times;</td></tr>
+        <tr><td>worst frame</td><td class="num">16.736 ms</td><td class="num">254.569 ms</td><td class="win">15&times;</td></tr>
+        <tr><td>draw calls</td><td class="num">1</td><td class="num">18</td><td class="win">18&times;</td></tr>
+        <tr><td>texture memory</td><td class="num">4 MB fixed</td><td class="num">20 MB growing</td><td class="win">5&times;</td></tr>
+        <tr><td>characters it drew</td><td class="num">100 %</td><td class="lose">79 %</td><td>&nbsp;</td></tr>
+      </table>
+      <div class="note">
+        <b>Read the second table's median with its last two rows.</b> TMP is 62 % faster
+        at the median there and gets it by opening thirty-two atlas pages, spending 20 MB
+        and still leaving one character in five undrawn; the frames where it grows pay
+        191 ms at the 99th percentile. OneText holds a fixed 4 MB and one draw call,
+        evicting 79,589 tiles to do it, and its worst frame is 16.7 ms.
+      </div>
+    </div>
+
+    <div class="note">
+      <b>Everything here is reproducible.</b> The harness, the scenarios and the raw
+      per-frame CSVs are in <code>Docs/BENCHMARKS.md</code>, including the runs where
+      OneText loses. A comparison that lists only its wins is an advertisement.
+    </div>
+  </section>
+
+  <!-- ================= STATUS ================= -->
+  <section id="status">
+    <h2>status</h2>
+    <p class="lede">
+      Early development, in the open. M0–M12 are done; what is not built is listed
+      rather than implied.
+    </p>
+    <table>
+      <tr><th>area</th><th>state</th></tr>
+      <tr><td>Shaping, bidi, segmentation, layout, SDF atlas, uGUI components</td><td class="pass">done</td></tr>
+      <tr><td>Rich text, colour emoji, animation, Asian typography, decorations, Hub, IME input</td><td class="pass">done</td></tr>
+      <tr><td>Windows · macOS · Linux · Android · iOS natives</td><td class="pass">shipped</td></tr>
+      <tr><td>Verified end to end on a real device</td><td class="wip">macOS only so far</td></tr>
+      <tr><td>WebGL + browser demo</td><td class="wip">M13 · next</td></tr>
+      <tr><td>Outline, shadow, glow</td><td class="pass">done</td></tr>
+      <tr><td>MSDF (sharp corners at large sizes)</td><td class="wip">M14</td></tr>
+      <tr><td>Ruby (furigana), vertical writing</td><td class="wip">M15</td></tr>
+      <tr><td>UI Toolkit frontend, ECS, screen readers</td><td class="wip">unbuilt</td></tr>
+    </table>
+    <div class="note">
+      <b>Requirements.</b> Unity 2021.3 LTS or newer. HarfBuzz and FreeType binaries ship
+      with the package. MIT licensed; the native dependencies are permissively licensed
+      too. Full ICU word-break dictionaries for Thai, Lao, Khmer and Burmese import as a
+      package sample, so a project that ships none of those languages does not carry the
+      4.2 MB.
+    </div>
+  </section>
+
+  <footer>
+    OneText — free, open source, MIT · Unicode 17.0.0 · Unity 2021.3+<br>
+    Every number on this page is produced by a script in the repository and can be re-run.
+  </footer>
+</div>
+
+<script>
+// Progressive enhancement: with JavaScript off every panel is simply visible,
+// which is the honest failure mode for a table of results.
+(function () {
+  var tabs = document.querySelectorAll('.tabs [role="tab"]');
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      tabs.forEach(function (other) {
+        var panel = document.getElementById(other.getAttribute('aria-controls'));
+        var on = other === tab;
+        other.setAttribute('aria-selected', on ? 'true' : 'false');
+        if (panel) panel.hidden = !on;
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

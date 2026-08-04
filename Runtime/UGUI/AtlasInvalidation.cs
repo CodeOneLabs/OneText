@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// Rebuilds text meshes when the atlas moves tiles under them.
@@ -106,10 +106,10 @@ namespace HappyText.UGUI
                 {
                     s_warned = true;
                     var stats = atlas.GetStats();
-                    Debug.LogWarning("HappyText: the glyph atlas is evicting tiles that are still on " +
+                    Debug.LogWarning("OneText: the glyph atlas is evicting tiles that are still on " +
                         $"screen ({stats.TileCount} tiles, {stats.UsedFraction * 100f:0}% full, " +
                         $"{stats.Evictions} evictions). Raise the atlas budget in " +
-                        "Project Settings > HappyText, or draw fewer distinct glyphs and sizes.");
+                        "Project Settings > OneText, or draw fewer distinct glyphs and sizes.");
                 }
                 return;
             }
@@ -135,7 +135,7 @@ namespace HappyText.UGUI
 #endif
             if (!Application.isPlaying || s_watcher != null) return;
 
-            var host = new GameObject("HappyText Atlas Watcher") { hideFlags = HideFlags.HideAndDontSave };
+            var host = new GameObject("OneText Atlas Watcher") { hideFlags = HideFlags.HideAndDontSave };
             s_watcher = host.AddComponent<AtlasWatcher>();
             Object.DontDestroyOnLoad(host);
         }

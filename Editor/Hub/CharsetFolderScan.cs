@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Keeps a charset in step with the folders it was built from.
@@ -34,7 +34,7 @@ namespace HappyText.Editor
         }
 
         /// <summary>Rescans a charset's source folders and replaces what the last scan contributed.</summary>
-        public static Report Rescan(HappyTextCharset charset)
+        public static Report Rescan(OneTextCharset charset)
         {
             var report = new Report();
             if (charset == null) return report;
@@ -57,11 +57,11 @@ namespace HappyText.Editor
         }
 
         /// <summary>Every charset in the project that scans folders and asked to be kept current.</summary>
-        public static IEnumerable<HappyTextCharset> AutoRescanning()
+        public static IEnumerable<OneTextCharset> AutoRescanning()
         {
-            foreach (string guid in AssetDatabase.FindAssets($"t:{nameof(HappyTextCharset)}"))
+            foreach (string guid in AssetDatabase.FindAssets($"t:{nameof(OneTextCharset)}"))
             {
-                var charset = AssetDatabase.LoadAssetAtPath<HappyTextCharset>(
+                var charset = AssetDatabase.LoadAssetAtPath<OneTextCharset>(
                     AssetDatabase.GUIDToAssetPath(guid));
                 if (charset == null || !charset.AutoRescan || charset.SourceFolders.Count == 0) continue;
                 yield return charset;
@@ -96,12 +96,12 @@ namespace HappyText.Editor
                     var report = Rescan(charset);
                     if (report.Added > 0)
                     {
-                        Debug.Log($"HappyText: {charset.name} rescanned — {report}.", charset);
+                        Debug.Log($"OneText: {charset.name} rescanned — {report}.", charset);
                     }
                 }
             }
 
-            private static bool TouchesAny(List<string> paths, HappyTextCharset charset)
+            private static bool TouchesAny(List<string> paths, OneTextCharset charset)
             {
                 string charsetPath = AssetDatabase.GetAssetPath(charset);
                 foreach (string path in paths)

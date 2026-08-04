@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// Clustering decides which glyphs share a tile by their ink boxes, and it
@@ -13,8 +13,8 @@ namespace HappyText.Tests
     /// </summary>
     public class InkBoundsTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         private static FontData LoadFont(string packagePath) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(packagePath)));

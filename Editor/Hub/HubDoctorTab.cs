@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Doctor: the project's strings against the fonts and break data it ships,
@@ -15,9 +15,9 @@ namespace HappyText.Editor
         private DoctorReport _report;
         private bool _showInfo = true;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Doctor",
+            OneTextHub.Header("Doctor",
                 "Static renderability analysis: characters no font can draw, Japanese text that " +
                 "will come out in Chinese shapes, locales whose line breaking needs a dictionary " +
                 "that was never installed.");
@@ -105,7 +105,7 @@ namespace HappyText.Editor
             EditorGUILayout.LabelField("On CI", EditorStyles.boldLabel);
             EditorGUILayout.SelectableLabel(
                 "Unity -batchmode -projectPath . -executeMethod " +
-                "HappyText.Editor.TextDoctor.RunFromCommandLine -happyStrings Assets/Localization",
+                "OneText.Editor.TextDoctor.RunFromCommandLine -oneStrings Assets/Localization",
                 EditorStyles.textArea, GUILayout.Height(34f));
             EditorGUILayout.LabelField(
                 "Exits 1 when a string cannot render, so an unrenderable string fails the merge " +

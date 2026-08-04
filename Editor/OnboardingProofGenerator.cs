@@ -1,10 +1,10 @@
 using System;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Walks the path a new user actually takes — create a font asset from a
@@ -12,17 +12,17 @@ namespace HappyText.Editor
     /// its own — and renders the result. If this produces text, no onboarding
     /// step is missing.
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.OnboardingProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.OnboardingProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class OnboardingProofGenerator
     {
-        private const string SourceFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
-        private const string WorkFolder = "Assets/HappyTextOnboarding";
+        private const string SourceFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string WorkFolder = "Assets/OneTextOnboarding";
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
             Shader.SetGlobalFloat("unity_GUIZTestMode",
                 (float)UnityEngine.Rendering.CompareFunction.Always);
@@ -33,12 +33,12 @@ namespace HappyText.Editor
             string arabicCopy = CopyIntoProject(ArabicFont, "NotoSansArabic.ttf");
             AssetDatabase.Refresh();
 
-            var latinAsset = HappyFontAssetCreator.CreateFromFontFile(latinCopy);
-            var arabicAsset = HappyFontAssetCreator.CreateFromFontFile(arabicCopy);
+            var latinAsset = OneFontAssetCreator.CreateFromFontFile(latinCopy);
+            var arabicAsset = OneFontAssetCreator.CreateFromFontFile(arabicCopy);
             AssetDatabase.SaveAssets();
 
             // Step 2: it becomes the project default, with a fallback behind it.
-            var settings = HappyTextSettingsProvider.GetOrCreate();
+            var settings = OneTextSettingsProvider.GetOrCreate();
             var serialized = new SerializedObject(settings);
             serialized.FindProperty("_defaultFont").objectReferenceValue = latinAsset;
             var fallbacks = serialized.FindProperty("_fallbackFonts");
@@ -46,11 +46,11 @@ namespace HappyText.Editor
             fallbacks.GetArrayElementAtIndex(0).objectReferenceValue = arabicAsset;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             AssetDatabase.SaveAssets();
-            HappyTextSettings.Invalidate();
-            HappyTextSettings.Instance = settings;
+            OneTextSettings.Invalidate();
+            OneTextSettings.Instance = settings;
 
             // Step 3: a label with nothing assigned renders anyway.
-            RenderProof(Path.Combine(outDir, "happytext-onboarding.png"), latinAsset);
+            RenderProof(Path.Combine(outDir, "onetext-onboarding.png"), latinAsset);
 
             Debug.Log($"Onboarding proof written to {outDir}");
         }
@@ -62,7 +62,7 @@ namespace HappyText.Editor
             return destination;
         }
 
-        private static void RenderProof(string path, HappyFontAsset fontAsset)
+        private static void RenderProof(string path, OneFontAsset fontAsset)
         {
             const int W = 1400, H = 420;
 
@@ -121,11 +121,11 @@ namespace HappyText.Editor
             UnityEngine.Object.DestroyImmediate(camGo);
         }
 
-        private static HappyTextLabel NewLabel(Transform parent, Rect rect)
+        private static OneTextLabel NewLabel(Transform parent, Rect rect)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(parent, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
 
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 1f);

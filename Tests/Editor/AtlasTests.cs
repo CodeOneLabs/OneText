@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// The atlas under pressure: what happens when more glyphs are asked for
@@ -13,7 +13,7 @@ namespace HappyText.Tests
     /// </summary>
     public class AtlasTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         private static FontData LoadFont(string packagePath) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(packagePath)));
@@ -291,7 +291,7 @@ namespace HappyText.Tests
         [Test]
         public void Charset_ExpandsRangesAndCharacters()
         {
-            var charset = ScriptableObject.CreateInstance<HappyTextCharset>();
+            var charset = ScriptableObject.CreateInstance<OneTextCharset>();
             charset.Characters = "AAB";
             charset.Ranges.Add(new CodepointRange("digits", '0', '9'));
             var codepoints = charset.Codepoints();

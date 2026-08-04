@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace HappyText.Benchmarks
+namespace OneText.Benchmarks
 {
     /// <summary>
     /// Deterministic text for the scenarios. Two properties matter and both are

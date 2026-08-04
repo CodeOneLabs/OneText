@@ -1,7 +1,7 @@
 #if ENABLE_LEGACY_INPUT_MANAGER
 using UnityEngine;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// Composition through the Input Manager — <c>Input.compositionString</c>

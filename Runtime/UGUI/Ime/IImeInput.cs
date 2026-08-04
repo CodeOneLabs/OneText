@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// The platform's input method, reduced to the four things a text field

@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M9: tag-driven animation.
@@ -20,8 +20,8 @@ namespace HappyText.Tests
     /// </summary>
     public class AnimationTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         private readonly List<Object> _created = new List<Object>();
 
@@ -33,16 +33,16 @@ namespace HappyText.Tests
             _created.Clear();
         }
 
-        private HappyTextLabel NewLabel(string text, string fontPath = LatinFontPath)
+        private OneTextLabel NewLabel(string text, string fontPath = LatinFontPath)
         {
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             _created.Add(canvas);
             var go = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             _created.Add(go);
             go.transform.SetParent(canvas.transform, false);
 
-            var label = go.GetComponent<HappyTextLabel>();
+            var label = go.GetComponent<OneTextLabel>();
             label.rectTransform.sizeDelta = new Vector2(900f, 200f);
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(fontPath)));
             label.FontSize = 32f;
@@ -56,7 +56,7 @@ namespace HappyText.Tests
         /// Reading the pre-effect geometry would test that layout is stable,
         /// which it is, and nothing about whether the animation ran.
         /// </summary>
-        private static List<TextQuad> Draw(HappyTextLabel label)
+        private static List<TextQuad> Draw(OneTextLabel label)
         {
             label.SetAllDirty();
             label.Rebuild(CanvasUpdate.PreRender);
@@ -277,7 +277,7 @@ namespace HappyText.Tests
                 Assert.AreNotEqual(0f, quad.Rotation, "the tile carries no rotation");
         }
 
-        private static List<Vector3> ReadVertices(HappyTextLabel label)
+        private static List<Vector3> ReadVertices(OneTextLabel label)
         {
             var mesh = label.canvasRenderer.GetMesh();
             var vertices = new List<Vector3>();

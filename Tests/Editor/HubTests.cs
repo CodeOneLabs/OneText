@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.Editor;
-using HappyText.Unicode;
+using OneText.Editor;
+using OneText.Unicode;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M11: the parts of the Hub that are not a window.
@@ -17,15 +17,15 @@ namespace HappyText.Tests
     /// </summary>
     public class HubTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         private string _folder;
 
         [SetUp]
         public void SetUp()
         {
-            _folder = Path.Combine(Path.GetTempPath(), "HappyTextHubTests", Path.GetRandomFileName());
+            _folder = Path.Combine(Path.GetTempPath(), "OneTextHubTests", Path.GetRandomFileName());
             Directory.CreateDirectory(_folder);
         }
 
@@ -290,8 +290,8 @@ namespace HappyText.Tests
         private static List<GalleryCell> MeasureWith(FontData font, List<TextEntry> entries,
             in GalleryOptions options)
         {
-            var settings = ScriptableObject.CreateInstance<HappyTextSettings>();
-            HappyTextSettings.Instance = settings;
+            var settings = ScriptableObject.CreateInstance<OneTextSettings>();
+            OneTextSettings.Instance = settings;
             try
             {
                 var cells = new List<GalleryCell>();
@@ -325,7 +325,7 @@ namespace HappyText.Tests
             }
             finally
             {
-                HappyTextSettings.Instance = null;
+                OneTextSettings.Instance = null;
                 Object.DestroyImmediate(settings);
             }
         }
@@ -458,7 +458,7 @@ namespace HappyText.Tests
         [Test]
         public void DictionaryAsset_RoundTripsAndInstalls()
         {
-            var asset = ScriptableObject.CreateInstance<HappyTextDictionary>();
+            var asset = ScriptableObject.CreateInstance<OneTextDictionary>();
             try
             {
                 asset.Initialize("กิน\nนอน\n# a comment\nเล่น\t1000\n", "Thai", "thaidict.txt", "ICU");

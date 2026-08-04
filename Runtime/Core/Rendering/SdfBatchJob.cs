@@ -3,7 +3,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>One tile inside a batch: where its contours, texels and geometry live.</summary>
     internal struct SdfTileDesc

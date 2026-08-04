@@ -4,11 +4,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using Unity.Burst;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
-namespace HappyText.Benchmarks
+namespace OneText.Benchmarks
 {
     /// <summary>One frame's cost.</summary>
     public struct FrameSample
@@ -17,6 +18,14 @@ namespace HappyText.Benchmarks
         public long AllocatedBytes;   // managed allocation during that work
         public int DrawGroups;        // distinct material+texture pairs the canvas will draw
         public int Graphics;          // graphics that will be drawn (submeshes included)
+
+        /// <summary>
+        /// A collection ran inside the measured window, so the heap delta is
+        /// not this frame's allocation and nothing can recover it. The frame's
+        /// time still counts; its bytes are excluded rather than reported as a
+        /// number the reader would take literally.
+        /// </summary>
+        public bool AllocationUnreadable;
     }
 
     /// <summary>
@@ -30,6 +39,16 @@ namespace HappyText.Benchmarks
         public string Scenario;
         public string Subject;
         public string Notes;
+
+        /// <summary>
+        /// What the scenario cost before its first sampled frame, captured at
+        /// the moment the counters were zeroed for the timed loop. Null unless
+        /// diagnostics were on. Kept rather than discarded because prewarm cost
+        /// is a real number someone will want — it is only a lie when it is
+        /// divided by the frame count and called per-frame.
+        /// </summary>
+        public string SetupNotes;
+
         public readonly List<FrameSample> Samples = new List<FrameSample>();
         public long TextureBytes;
 
@@ -62,14 +81,36 @@ namespace HappyText.Benchmarks
             }
         }
 
+        /// <summary>
+        /// Bytes per frame, over the frames whose delta was readable. The gauge
+        /// resolves about a 4 KB page, so one frame's figure means little and
+        /// this mean is the number worth quoting — the page noise averages out
+        /// across hundreds of frames, and it rounds up rather than down.
+        /// </summary>
         public double MeanBytes
         {
             get
             {
-                if (Samples.Count == 0) return 0;
                 double total = 0;
-                foreach (var sample in Samples) total += sample.AllocatedBytes;
-                return total / Samples.Count;
+                int counted = 0;
+                foreach (var sample in Samples)
+                {
+                    if (sample.AllocationUnreadable) continue;
+                    total += sample.AllocatedBytes;
+                    counted++;
+                }
+                return counted == 0 ? 0 : total / counted;
+            }
+        }
+
+        /// <summary>Frames a collection landed in, whose bytes are not counted.</summary>
+        public int UnreadableFrames
+        {
+            get
+            {
+                int count = 0;
+                foreach (var sample in Samples) if (sample.AllocationUnreadable) count++;
+                return count;
             }
         }
 
@@ -162,6 +203,7 @@ namespace HappyText.Benchmarks
         /// </summary>
         public FrameSample Frame(ITextSubject subject, Action mutate)
         {
+            int collectionsBefore = GC.CollectionCount(0);
             long before = AllocatedBytes();
             _watch.Restart();
             mutate?.Invoke();
@@ -169,6 +211,7 @@ namespace HappyText.Benchmarks
             subject.EndFrame();
             _watch.Stop();
             long after = AllocatedBytes();
+            bool collected = GC.CollectionCount(0) != collectionsBefore;
 
             if (_frameIndex++ % Mathf.Max(1, RenderEvery) == 0) _camera.Render();
 
@@ -176,7 +219,13 @@ namespace HappyText.Benchmarks
             return new FrameSample
             {
                 Milliseconds = _watch.Elapsed.TotalMilliseconds,
-                AllocatedBytes = Math.Max(0, after - before),
+                // Only a heap gauge is available here, so a collection inside
+                // the window makes the delta meaningless — it can even go
+                // negative. Clamping that to zero is what turned the old figures
+                // into a floor and hid it: a frame that collected looked like a
+                // frame that allocated nothing. Say unreadable instead.
+                AllocatedBytes = collected ? 0 : Math.Max(0, after - before),
+                AllocationUnreadable = collected,
                 DrawGroups = groups,
                 Graphics = graphics,
             };
@@ -242,6 +291,16 @@ namespace HappyText.Benchmarks
             return GC.GetTotalMemory(false);
         }
 
+        /// <summary>
+        /// Which instrument this runtime actually has. The exact per-thread
+        /// counter is preferred and, in the editor, absent: Unity's Boehm
+        /// collector returns 0 from it rather than throwing, so this probes with
+        /// a known allocation instead of trusting the API to exist. Pinning the
+        /// collector to make a heap delta exact is not available either — the
+        /// editor refuses <c>GarbageCollector.GCMode</c> outright — and
+        /// ProfilerRecorder's "GC Allocated In Frame" stays at zero samples
+        /// without a player loop to tick it. A heap delta is what is left.
+        /// </summary>
         private static int ProbeAllocationCounter()
         {
             try
@@ -258,6 +317,61 @@ namespace HappyText.Benchmarks
             return 2;
         }
 
+        /// <summary>
+        /// Makes the Burst jobs actually be Burst jobs for the duration of a run.
+        ///
+        /// The editor's default is compilation on, synchronous compilation off:
+        /// a job runs as managed IL until a background thread finishes compiling
+        /// it. A benchmark started from the command line lives for a few seconds
+        /// and never sees that finish, so it measures the interpreter and calls
+        /// it the engine. On this machine that read the SDF rasterizer as 12x
+        /// slower than it is — 131 ms against 11 ms for the same 368k texels.
+        ///
+        /// A player has no such mode: Burst is compiled ahead of time and always
+        /// on. Forcing synchronous compilation costs one stall in the warm-up
+        /// and makes the editor report the build.
+        ///
+        /// Returns what to restore, so a benchmark cannot leave the editor in a
+        /// mode the user did not choose.
+        /// </summary>
+        public static (bool Enabled, bool Synchronous) ForceBurst()
+        {
+            var previous = (BurstCompiler.Options.EnableBurstCompilation,
+                            BurstCompiler.Options.EnableBurstCompileSynchronously);
+            BurstCompiler.Options.EnableBurstCompilation = true;
+            BurstCompiler.Options.EnableBurstCompileSynchronously = true;
+            s_forcedBurst = true;
+            return previous;
+        }
+
+        public static void RestoreBurst((bool Enabled, bool Synchronous) previous)
+        {
+            BurstCompiler.Options.EnableBurstCompilation = previous.Enabled;
+            BurstCompiler.Options.EnableBurstCompileSynchronously = previous.Synchronous;
+        }
+
+        // Latched, not read live: the report is written after the run has
+        // already restored the editor's own setting, so asking Burst what it is
+        // doing now would describe the editor rather than the measurement.
+        private static bool s_forcedBurst;
+
+        /// <summary>Whether the numbers came from compiled jobs, for the report to disclose.</summary>
+        public static string BurstMethod
+        {
+            get
+            {
+                if (s_forcedBurst)
+                    return "Burst, compiled synchronously before the run — what a player build gets";
+                return BurstCompiler.Options.EnableBurstCompilation
+                    ? "Burst compilation is on but asynchronous, so a short run measures the managed " +
+                      "fallback rather than the compiled job — on this machine that read the SDF " +
+                      "rasterizer as 12x slower than it is. These numbers are NOT what a player " +
+                      "build gets; call BenchScene.ForceBurst() first"
+                    : "Burst is DISABLED. The SDF rasterizer ran as managed IL. These numbers are not " +
+                      "comparable to a player build, where Burst is compiled ahead of time";
+            }
+        }
+
         /// <summary>How allocation is being measured, for the report to disclose.</summary>
         public static string AllocationMethod
         {
@@ -266,7 +380,12 @@ namespace HappyText.Benchmarks
                 if (s_allocationMode == 0) s_allocationMode = ProbeAllocationCounter();
                 return s_allocationMode == 1
                     ? "per-thread allocation counter (exact)"
-                    : "managed heap delta (a floor — collections inside a frame hide allocations)";
+                    : "managed heap delta, which resolves about a 4 KB page and rounds up: " +
+                      "measured against known allocations it read 20.8 KB of real work as 28-32 KB, " +
+                      "5.2 KB as 4-8 KB, and 1 KB as 0 more often than not, while never reporting " +
+                      "bytes for a frame that allocated none. Per-frame figures below a page mean " +
+                      "nothing; the per-frame mean over hundreds of frames is the number to read, " +
+                      "and it is an over-estimate. Frames that collected are excluded, not clamped";
             }
         }
 
@@ -294,20 +413,22 @@ namespace HappyText.Benchmarks
                 "that decides whether uGUI can batch — counted structurally, since a hand-driven render " +
                 "does not tick the engine's own batch statistics.");
             markdown.AppendLine();
+            markdown.AppendLine($"Jobs: {BenchScene.BurstMethod}.");
+            markdown.AppendLine();
             markdown.AppendLine($"Allocation measured by: {BenchScene.AllocationMethod}. " +
                 "Each cell is the median of 3 repetitions, chosen by p99, so a stray GC pause in one " +
                 "repetition cannot decide the number.");
             markdown.AppendLine();
-            markdown.AppendLine("| Scenario | System | Frames | Median ms | p99 ms | Max ms (frame) | Draw groups | Graphics | Alloc/frame | Texture |");
-            markdown.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+            markdown.AppendLine("| Scenario | System | Frames | Median ms | p99 ms | Max ms (frame) | Draw groups | Graphics | Alloc/frame | GC frames | Texture |");
+            markdown.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
 
             foreach (var run in runs)
             {
                 markdown.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "| {0} | {1} | {2} | {3:F3} | {4:F3} | {5:F3} ({6}) | {7} | {8} | {9} | {10} |",
+                    "| {0} | {1} | {2} | {3:F3} | {4:F3} | {5:F3} ({6}) | {7} | {8} | {9} | {10} | {11} |",
                     run.Scenario, run.Subject, run.Samples.Count, run.Median, run.P99,
                     run.Max, run.MaxFrame, run.MedianDrawGroups, run.MedianGraphics,
-                    Bytes(run.MeanBytes), Bytes(run.TextureBytes)));
+                    Bytes(run.MeanBytes), run.UnreadableFrames, Bytes(run.TextureBytes)));
             }
 
             markdown.AppendLine();
@@ -322,13 +443,14 @@ namespace HappyText.Benchmarks
 
             foreach (var run in runs)
             {
-                var csv = new StringBuilder("frame,ms,alloc_bytes,draw_groups,graphics\n");
+                var csv = new StringBuilder("frame,ms,alloc_bytes,alloc_readable,draw_groups,graphics\n");
                 for (int i = 0; i < run.Samples.Count; i++)
                 {
                     var sample = run.Samples[i];
                     csv.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                        "{0},{1:F4},{2},{3},{4}", i, sample.Milliseconds,
-                        sample.AllocatedBytes, sample.DrawGroups, sample.Graphics));
+                        "{0},{1:F4},{2},{3},{4},{5}", i, sample.Milliseconds,
+                        sample.AllocatedBytes, sample.AllocationUnreadable ? 0 : 1,
+                        sample.DrawGroups, sample.Graphics));
                 }
                 string name = $"{Slug(run.Scenario)}-{Slug(run.Subject)}.csv";
                 File.WriteAllText(Path.Combine(outDir, name), csv.ToString());

@@ -5,7 +5,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>One string a project ships, and where it came from.</summary>
     public struct TextEntry

@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Records which characters, at which sizes, a running game actually draws.
@@ -10,7 +10,7 @@ namespace HappyText
     /// list is a guess: it misses localized strings, user-generated content and
     /// anything assembled at runtime. Turning this on during a play session lets
     /// the game report its own usage, which is then saved as a
-    /// <see cref="HappyTextCharset"/> asset (HappyText > Save Recorded Charset).
+    /// <see cref="OneTextCharset"/> asset (OneText > Save Recorded Charset).
     ///
     /// Recording costs a hash-set probe per character per rebuild, so it is off
     /// unless asked for.

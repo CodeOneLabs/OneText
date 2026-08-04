@@ -1,11 +1,11 @@
 using UnityEngine;
 
-namespace HappyText.Benchmarks
+namespace OneText.Benchmarks
 {
     /// <summary>
     /// A text system under test. The scenarios drive this interface and never
     /// mention a concrete implementation, so the same scene definition measures
-    /// HappyText and TextMeshPro under identical conditions — and so the
+    /// OneText and TextMeshPro under identical conditions — and so the
     /// TextMeshPro adapter can live outside the package, where the dependency
     /// belongs.
     /// </summary>
@@ -28,7 +28,7 @@ namespace HappyText.Benchmarks
 
         /// <summary>
         /// Runs whatever the system does once per frame outside its labels —
-        /// for HappyText, the single shared atlas upload.
+        /// for OneText, the single shared atlas upload.
         /// </summary>
         void EndFrame();
 

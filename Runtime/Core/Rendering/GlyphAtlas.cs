@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Where a glyph lives in the atlas, plus how to build its quad:
@@ -323,7 +323,7 @@ namespace HappyText
             {
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
-                name = "HappyText Glyph Atlas",
+                name = "OneText Glyph Atlas",
                 // Not cosmetic. Without DontSave, a texture created during a
                 // play session is destroyed when that session ends — and with
                 // Domain Reload disabled the managed GlyphAtlas holding it
@@ -428,7 +428,6 @@ namespace HappyText
             if (clusters == null || clusters.Count == 0) return;
             int ppem = QuantizePixelsPerEm(pixelsPerEm);
 
-            long outlineStart = AtlasDiagnostics.Now;
             _batchRequests.Clear();
             _batchKeys.Clear();
             _batchPending.Clear();
@@ -445,7 +444,15 @@ namespace HappyText
 
                 var contours = RentContours();
                 var groups = RentGroups();
+                // Timed around the extraction alone, not around the loop. A warm
+                // run walks every cluster here and extracts none, and charging
+                // that walk to "outline" reported 24 us a frame of outline work
+                // against three glyphs actually extracted — a number that reads
+                // as a hot rasterizer and is really the cache saying no. The
+                // walk is lookup, and the caller already counts it as lookup.
+                long outlineStart = AtlasDiagnostics.Now;
                 BuildClusterContours(font, positioned, cluster.Start, cluster.Count, contours, groups, pixelsPerUnit);
+                AtlasDiagnostics.Add(ref AtlasDiagnostics.OutlineTicks, outlineStart);
                 glyphsExtracted += cluster.Count;
 
                 _batchRequests.Add(new RasterizeRequest
@@ -457,7 +464,6 @@ namespace HappyText
                 _batchKeys.Add(key);
             }
 
-            AtlasDiagnostics.Add(ref AtlasDiagnostics.OutlineTicks, outlineStart);
             if (AtlasDiagnostics.Enabled) AtlasDiagnostics.OutlineCount += glyphsExtracted;
             if (_batchRequests.Count == 0) return;
 
@@ -575,8 +581,8 @@ namespace HappyText
                 if (!_reportedOverflow)
                 {
                     _reportedOverflow = true;
-                    Debug.LogError($"HappyText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit " +
-                        $"a {Settings} atlas. Raise the atlas budget in Project Settings > HappyText. " +
+                    Debug.LogError($"OneText: {raster.Width}x{raster.Height}@{ppem}ppem tile does not fit " +
+                        $"a {Settings} atlas. Raise the atlas budget in Project Settings > OneText. " +
                         "(Further overflow this session is counted in GlyphAtlasStats.Drops, not logged.)");
                 }
                 return new GlyphLocation(false, Vector2.zero, Vector2.zero, default, 0);
@@ -1080,7 +1086,7 @@ namespace HappyText
         /// flood of new glyphs goes up as one full <c>Apply</c>. Call this once
         /// per frame after every rebuild that ran — not once per label.
         /// Frontends should go through their own scheduler (see
-        /// HappyText.UGUI.AtlasFlushScheduler).
+        /// OneText.UGUI.AtlasFlushScheduler).
         /// </summary>
         public void Flush()
         {
@@ -1202,7 +1208,7 @@ namespace HappyText
             {
                 _staging[index] = new Texture2D(1 << index, 1 << index, TextureFormat.R8, false, true)
                 {
-                    name = $"HappyText Atlas Staging {1 << index}",
+                    name = $"OneText Atlas Staging {1 << index}",
                     hideFlags = HideFlags.HideAndDontSave,
                     filterMode = FilterMode.Point,
                 };

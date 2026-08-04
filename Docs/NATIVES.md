@@ -1,6 +1,6 @@
 # Native binaries
 
-HappyText links one native library, HarfBuzz, and ships a prebuilt copy for
+OneText links one native library, HarfBuzz, and ships a prebuilt copy for
 every platform it supports. This file records where those copies come from,
 what was checked before they were committed, and how to replace them.
 
@@ -114,7 +114,7 @@ modifications, then let Unity write the import settings rather than editing
 
 ```
 Unity -batchmode -nographics -quit -projectPath <dev-project> \
-      -executeMethod HappyText.Editor.NativePluginSettings.ApplyBatch
+      -executeMethod OneText.Editor.NativePluginSettings.ApplyBatch
 ```
 
 Every one of these files is called `libHarfBuzzSharp`, and Unity refuses a

@@ -189,9 +189,9 @@ def main():
     builder.setupHorizontalMetrics(advances)
     builder.setupHorizontalHeader(ascent=800, descent=-200)
     builder.setupNameTable({
-        "familyName": "HappyText Color Glyphs",
+        "familyName": "OneText Color Glyphs",
         "styleName": "Regular",
-        "psName": "HappyTextColorGlyphs-Regular",
+        "psName": "OneTextColorGlyphs-Regular",
     })
     builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
     builder.setupPost()

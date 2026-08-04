@@ -1,8 +1,8 @@
 using System.Collections.Generic;
-using HappyText.Unicode;
+using OneText.Unicode;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Geometry queries over a finished layout: which character is under a

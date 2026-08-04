@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M8: colour glyphs.
@@ -25,8 +25,8 @@ namespace HappyText.Tests
     /// </summary>
     public class ColorGlyphTests
     {
-        private const string ColorFontPath = "Packages/com.happytext.core/Tests/Fonts/ColorGlyphs.ttf";
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ColorFontPath = "Packages/com.onetext.core/Tests/Fonts/ColorGlyphs.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         private static FontData LoadFont(string path) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(path)));
@@ -158,11 +158,11 @@ namespace HappyText.Tests
             // advances past a gap.
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             var go = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             go.transform.SetParent(canvas.transform, false);
             try
             {
-                var label = go.GetComponent<HappyTextLabel>();
+                var label = go.GetComponent<OneTextLabel>();
                 label.rectTransform.sizeDelta = new Vector2(600f, 120f);
                 label.SetFont(File.ReadAllBytes(Path.GetFullPath(ColorFontPath)));
                 label.FontSize = 32f;
@@ -272,11 +272,11 @@ namespace HappyText.Tests
         {
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             var go = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             go.transform.SetParent(canvas.transform, false);
             try
             {
-                var label = go.GetComponent<HappyTextLabel>();
+                var label = go.GetComponent<OneTextLabel>();
                 label.rectTransform.sizeDelta = new Vector2(400f, 120f);
                 label.SetFont(File.ReadAllBytes(Path.GetFullPath(ColorFontPath)));
                 label.Text = "AC";
@@ -363,7 +363,7 @@ namespace HappyText.Tests
 
         // ------------------------------------------------------- inline sprites
 
-        private static HappyTextSpriteSheet NewSheet(int width, int height, Color color,
+        private static OneTextSpriteSheet NewSheet(int width, int height, Color color,
             List<Object> created)
         {
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
@@ -377,8 +377,8 @@ namespace HappyText.Tests
             sprite.name = "icon";
             created.Add(sprite);
 
-            var sheet = ScriptableObject.CreateInstance<HappyTextSpriteSheet>();
-            var list = (List<Sprite>)typeof(HappyTextSpriteSheet)
+            var sheet = ScriptableObject.CreateInstance<OneTextSpriteSheet>();
+            var list = (List<Sprite>)typeof(OneTextSpriteSheet)
                 .GetField("_sprites", System.Reflection.BindingFlags.NonPublic |
                                       System.Reflection.BindingFlags.Instance)
                 .GetValue(sheet);
@@ -403,7 +403,7 @@ namespace HappyText.Tests
                 using var fonts = FontStack.Single(font);
                 using var engine = new TextLayoutEngine();
 
-                float Measure(HappyTextSpriteSheet sheet)
+                float Measure(OneTextSpriteSheet sheet)
                 {
                     var markup = new RichTextResult();
                     RichTextParser.Parse("a<sprite=0>b", markup);
@@ -433,12 +433,12 @@ namespace HappyText.Tests
             var created = new List<Object>();
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             var go = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             go.transform.SetParent(canvas.transform, false);
             try
             {
                 var sheet = NewSheet(32, 32, Color.green, created);
-                var label = go.GetComponent<HappyTextLabel>();
+                var label = go.GetComponent<OneTextLabel>();
                 label.rectTransform.sizeDelta = new Vector2(600f, 120f);
                 label.SetFont(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
                 label.FontSize = 32f;

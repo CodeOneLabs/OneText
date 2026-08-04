@@ -1,34 +1,34 @@
 using System;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M4: word wrapping, alignment, justification,
     /// font fallback inside one label, and variable-font weights.
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M4ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M4ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M4ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
-        private const string VariableFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansVariable.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string VariableFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansVariable.ttf";
 
         private const string Paragraph =
-            "HappyText lays out real text: it wraps at Unicode line break " +
+            "OneText lays out real text: it wraps at Unicode line break " +
             "opportunities, aligns, justifies, and falls back across fonts.";
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
 
-            RenderWrapping(Path.Combine(outDir, "happytext-m4-wrap.png"));
-            RenderFallback(Path.Combine(outDir, "happytext-m4-fallback.png"));
-            RenderVariable(Path.Combine(outDir, "happytext-m4-variable.png"));
+            RenderWrapping(Path.Combine(outDir, "onetext-m4-wrap.png"));
+            RenderFallback(Path.Combine(outDir, "onetext-m4-fallback.png"));
+            RenderVariable(Path.Combine(outDir, "onetext-m4-variable.png"));
             Debug.Log($"M4 proof written to {outDir}");
         }
 
@@ -152,12 +152,12 @@ namespace HappyText.Editor
         }
 
         /// <summary>Creates a label with a fixed top-left rect, in screen pixels.</summary>
-        private static HappyTextLabel Label(Scene scene, string fontPath, string text, float size,
+        private static OneTextLabel Label(Scene scene, string fontPath, string text, float size,
             Rect rect, TextAlignment alignment, TextOverflow overflow = TextOverflow.Overflow)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(scene.CanvasGo.transform, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
 
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 1f);

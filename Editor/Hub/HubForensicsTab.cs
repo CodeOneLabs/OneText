@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
-using HappyText.Unicode;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Type a string, click a glyph, get the answer: which font drew it, which
@@ -18,7 +18,7 @@ namespace HappyText.Editor
     public sealed class HubForensicsTab : IDisposable
     {
         private string _text = "The quick brown fox — 「こんにちは」と言った。 ค่าที่ตั้งไว้";
-        private HappyFontAsset _font;
+        private OneFontAsset _font;
         private string _language = "";
         private float _fontSize = 34f;
         private float _boxWidth = 420f;
@@ -32,15 +32,15 @@ namespace HappyText.Editor
         private Texture2D _preview;
         private string _previewKey;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Forensics",
+            OneTextHub.Header("Forensics",
                 "Why does this glyph look like that, and why did the line break there? Both " +
                 "answers are in the engine at the moment it draws; this reads them back out.");
 
             EditorGUI.BeginChangeCheck();
             _text = EditorGUILayout.TextField("Text", _text);
-            _font = (HappyFontAsset)EditorGUILayout.ObjectField("Font", _font, typeof(HappyFontAsset), false);
+            _font = (OneFontAsset)EditorGUILayout.ObjectField("Font", _font, typeof(OneFontAsset), false);
             _language = EditorGUILayout.TextField(new GUIContent("Language",
                 "Passed to the shaper, so locl runs — ja, zh-Hans, ko, th."), _language);
             _fontSize = EditorGUILayout.Slider("Font size", _fontSize, 8f, 96f);
@@ -48,12 +48,12 @@ namespace HappyText.Editor
             if (EditorGUI.EndChangeCheck()) Invalidate();
 
             var font = _font != null ? _font
-                : HappyTextSettings.Instance != null ? HappyTextSettings.Instance.DefaultFont
+                : OneTextSettings.Instance != null ? OneTextSettings.Instance.DefaultFont
                 : null;
             if (font == null || font.Font == null)
             {
                 EditorGUILayout.HelpBox(
-                    "Pick a font, or set a project default in Project Settings > HappyText.",
+                    "Pick a font, or set a project default in Project Settings > OneText.",
                     MessageType.Info);
                 return;
             }
@@ -66,13 +66,13 @@ namespace HappyText.Editor
             DrawGlyphList();
         }
 
-        private void Rebuild(HappyFontAsset font)
+        private void Rebuild(OneFontAsset font)
         {
             if (_reports != null) return;
 
             _fonts = new FontStack();
             _fonts.Add(font.Font, font.Language);
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             if (settings != null)
                 foreach (var fallback in settings.FallbackFonts)
                     if (fallback != null) _fonts.Add(fallback.Font, fallback.Language);
@@ -92,7 +92,7 @@ namespace HappyText.Editor
         /// on purpose: a caret answers "where would an edit go", and the
         /// question here is "what is this thing I am looking at".
         /// </summary>
-        private void DrawPreview(HappyFontAsset font)
+        private void DrawPreview(OneFontAsset font)
         {
             int width = Mathf.CeilToInt(_boxWidth);
             int height = Mathf.CeilToInt(Mathf.Max(_layout.Height + _fontSize, _fontSize * 2f));
@@ -162,7 +162,7 @@ namespace HappyText.Editor
             EditorGUI.DrawRect(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), color);
         }
 
-        private void DrawSelection(HappyFontAsset font)
+        private void DrawSelection(OneFontAsset font)
         {
             if (_selected < 0 || _selected >= _reports.Count)
             {
@@ -202,7 +202,7 @@ namespace HappyText.Editor
             }
         }
 
-        private FontData FontOf(in GlyphReport report, HappyFontAsset fallback)
+        private FontData FontOf(in GlyphReport report, OneFontAsset fallback)
         {
             if (report.RunIndex >= 0 && report.RunIndex < _layout.Runs.Count)
             {

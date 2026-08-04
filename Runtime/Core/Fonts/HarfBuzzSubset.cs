@@ -1,7 +1,7 @@
 using System;
-using HappyText.Native;
+using OneText.Native;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Whether the HarfBuzz we loaded can subset fonts.

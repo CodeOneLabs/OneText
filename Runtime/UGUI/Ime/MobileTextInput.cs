@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// The soft-keyboard path for Android and iOS, where composition is not

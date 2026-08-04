@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using AOT;
-using HappyText.Native;
+using OneText.Native;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// A glyph outline as flattened polyline contours, in font design units,

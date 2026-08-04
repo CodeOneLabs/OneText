@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>A glyph positioned within a cluster, font units relative to the cluster pen.</summary>
     public readonly struct PositionedGlyph

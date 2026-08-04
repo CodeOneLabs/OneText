@@ -1,26 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M12: what an input field looks like while an
     /// input method is composing into it. Every panel is a real
-    /// <see cref="HappyTextInputField"/> driven through the same
+    /// <see cref="OneTextInputField"/> driven through the same
     /// <see cref="IImeInput"/> the platform backends implement — the
     /// composition is not painted on, it is the field's own state.
     ///
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M12ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M12ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M12ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
         private const string KoreanFont = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
         private const string JapaneseFont = "/System/Library/Fonts/Hiragino Sans GB.ttc";
 
@@ -57,18 +57,18 @@ namespace HappyText.Editor
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
 
             ImeInput.Register(() => Ime);
             try
             {
                 if (File.Exists(KoreanFont))
-                    RenderComposition(Path.Combine(outDir, "happytext-m12-composition.png"));
+                    RenderComposition(Path.Combine(outDir, "onetext-m12-composition.png"));
                 else
                     Debug.LogWarning($"No Korean face at {KoreanFont}; skipped the composition panel.");
 
-                RenderFocusLoss(Path.Combine(outDir, "happytext-m12-focus-loss.png"));
+                RenderFocusLoss(Path.Combine(outDir, "onetext-m12-focus-loss.png"));
             }
             finally
             {
@@ -166,7 +166,7 @@ namespace HappyText.Editor
             scene.Save(path);
         }
 
-        private static void Compose(HappyTextInputField field, string composition,
+        private static void Compose(OneTextInputField field, string composition,
             int caret = -1, int clauseStart = 0, int clauseLength = 0)
         {
             Ime.Composition = composition;
@@ -198,7 +198,7 @@ namespace HappyText.Editor
         private sealed class Scene
         {
             public readonly GameObject CanvasGo;
-            public readonly List<HappyTextInputField> Fields = new List<HappyTextInputField>();
+            public readonly List<OneTextInputField> Fields = new List<OneTextInputField>();
             private readonly Camera _camera;
             private readonly RenderTexture _target;
             private readonly int _width, _height;
@@ -249,12 +249,12 @@ namespace HappyText.Editor
             }
         }
 
-        private static HappyTextLabel LabelObject(Scene scene, string fontPath, Rect rect, float size,
+        private static OneTextLabel LabelObject(Scene scene, string fontPath, Rect rect, float size,
             Transform parent = null)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(parent != null ? parent : scene.CanvasGo.transform, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
 
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 1f);
@@ -272,7 +272,7 @@ namespace HappyText.Editor
             return label;
         }
 
-        private static HappyTextInputField Field(Scene scene, string fontPath, Rect rect)
+        private static OneTextInputField Field(Scene scene, string fontPath, Rect rect)
         {
             var root = new GameObject("InputField", typeof(RectTransform), typeof(CanvasRenderer));
             root.transform.SetParent(scene.CanvasGo.transform, false);
@@ -291,7 +291,7 @@ namespace HappyText.Editor
             text.rectTransform.anchoredPosition = new Vector2(12f, -8f);
             text.raycastTarget = false;
 
-            var field = root.AddComponent<HappyTextInputField>();
+            var field = root.AddComponent<OneTextInputField>();
             var serialized = new SerializedObject(field);
             serialized.FindProperty("_textComponent").objectReferenceValue = text;
             serialized.FindProperty("_caretBlinkRate").floatValue = 0f; // solid caret for the screenshot

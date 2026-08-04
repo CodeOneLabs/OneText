@@ -1,14 +1,17 @@
 using System.Collections.Generic;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// UAX #29 text segmentation: extended grapheme cluster boundaries (GB1-GB999,
-    /// including the Indic conjunct rule GB9c) and word boundaries (WB1-WB999).
+    /// including the Indic conjunct rule GB9c), word boundaries (WB1-WB999) and
+    /// sentence boundaries (SB1-SB998).
     /// Grapheme clusters are what "one character" means for caret movement,
     /// selection and backspace; word boundaries drive double-click selection and
-    /// word-granularity operations.
-    /// Validated against the complete GraphemeBreakTest.txt / WordBreakTest.txt.
+    /// word-granularity operations; sentence boundaries drive triple-click,
+    /// sentence-at-a-time reveal in dialogue, and read-aloud chunking.
+    /// Validated against the complete GraphemeBreakTest.txt / WordBreakTest.txt /
+    /// SentenceBreakTest.txt.
     /// </summary>
     public static class TextSegmenter
     {
@@ -49,6 +52,24 @@ namespace HappyText.Unicode
             for (int k = 1; k < m; k++)
                 if (WordBreaks(cps, k)) boundaries.Add(offsets[k]);
             boundaries.Add(n);                 // WB2
+        }
+
+        /// <summary>
+        /// Fills <paramref name="boundaries"/> with every UTF-16 offset at which
+        /// a sentence boundary falls, including 0 and <c>text.Length</c>.
+        /// </summary>
+        public static void SentenceBoundaries(string text, List<int> boundaries)
+        {
+            boundaries.Clear();
+            int n = text?.Length ?? 0;
+            boundaries.Add(0);                 // SB1
+            if (n == 0) return;
+
+            Decode(text, out var cps, out var offsets);
+            int m = cps.Count;
+            for (int k = 1; k < m; k++)
+                if (SentenceBreaks(cps, k)) boundaries.Add(offsets[k]);
+            boundaries.Add(n);                 // SB2
         }
 
         /// <summary>Number of extended grapheme clusters in the text.</summary>
@@ -265,6 +286,138 @@ namespace HappyText.Unicode
         {
             for (int j = from; j < cps.Count; j++)
                 if (!IsIgnorable(BreakData.GetWordClass(cps[j]))) return j;
+            return -1;
+        }
+
+        // ---------------------------------------------------------------- sentences
+
+        private static bool SentenceBreaks(List<int> cps, int k)
+        {
+            var rawBefore = BreakData.GetSentenceClass(cps[k - 1]);
+            var rawAfter = BreakData.GetSentenceClass(cps[k]);
+
+            // SB3, SB4. SB4 outranks everything below, which is why the optional
+            // ParaSep at the end of SB11 never has to be matched here: a boundary
+            // whose left neighbour is Sep/CR/LF has already been decided.
+            if (rawBefore == SentenceBreakClass.CR && rawAfter == SentenceBreakClass.LF)
+                return false;
+            if (IsParagraphSeparator(rawBefore)) return true;
+
+            // SB5: Extend/Format attach to the preceding character and are
+            // invisible to every rule after this one.
+            if (IsIgnorable(rawAfter)) return false;
+
+            int b1 = PreviousSignificantSentence(cps, k - 1);
+            // Only ignorables to the left (sot, or just past a ParaSep): they
+            // stand for themselves, match no rule, and fall through to SB998.
+            if (b1 < 0) return false;
+            var b = BreakData.GetSentenceClass(cps[b1]);
+            var a = rawAfter;
+            int b2 = PreviousSignificantSentence(cps, b1 - 1);
+            var bb = b2 >= 0 ? BreakData.GetSentenceClass(cps[b2]) : SentenceBreakClass.Other;
+
+            // SB6: a period before a digit is a decimal point, not a full stop.
+            if (b == SentenceBreakClass.ATerm && a == SentenceBreakClass.Numeric) return false;
+
+            // SB7: U.S. — an initial's period followed by another capital.
+            if (b == SentenceBreakClass.ATerm && a == SentenceBreakClass.Upper &&
+                (bb == SentenceBreakClass.Upper || bb == SentenceBreakClass.Lower)) return false;
+
+            // The terminator that opened the Close* Sp* run to the left, if any;
+            // SB8 through SB11 all hang off it.
+            var term = TerminatorBefore(cps, b1, skipSpaces: true);
+
+            // SB8: ATerm Close* Sp* × (¬(OLetter|Upper|Lower|Sep|CR|LF|STerm|ATerm))* Lower
+            if (term == SentenceBreakClass.ATerm && LowerAheadOfSB8(cps, k)) return false;
+
+            // SB8a: quotes and continuations still inside the same sentence.
+            if (term != SentenceBreakClass.Other &&
+                (a == SentenceBreakClass.SContinue || a == SentenceBreakClass.STerm ||
+                 a == SentenceBreakClass.ATerm)) return false;
+
+            // SB9: the terminator's own trailing punctuation and space.
+            if (TerminatorBefore(cps, b1, skipSpaces: false) != SentenceBreakClass.Other &&
+                (a == SentenceBreakClass.Close || a == SentenceBreakClass.Sp ||
+                 IsParagraphSeparator(a))) return false;
+
+            // SB10, SB11: the sentence ends after the terminator's spaces, not
+            // between them — so a run of spaces stays with the sentence it closes.
+            if (term != SentenceBreakClass.Other)
+            {
+                if (a == SentenceBreakClass.Sp || IsParagraphSeparator(a)) return false;
+                return true;
+            }
+
+            return false; // SB998
+        }
+
+        /// <summary>SB5: characters the sentence rules look through.</summary>
+        private static bool IsIgnorable(SentenceBreakClass c) =>
+            c == SentenceBreakClass.Extend || c == SentenceBreakClass.Format;
+
+        /// <summary>The ParaSep macro (Sep | CR | LF).</summary>
+        private static bool IsParagraphSeparator(SentenceBreakClass c) =>
+            c == SentenceBreakClass.Sep || c == SentenceBreakClass.CR ||
+            c == SentenceBreakClass.LF;
+
+        /// <summary>
+        /// Left context shared by SB8-SB11: walks back over <c>Sp*</c> (SB9 alone
+        /// does not allow the spaces) and then <c>Close*</c>, and reports the
+        /// ATerm or STerm that opened the run, or Other if there is none.
+        /// </summary>
+        private static SentenceBreakClass TerminatorBefore(List<int> cps, int from, bool skipSpaces)
+        {
+            int j = from;
+            if (skipSpaces)
+                while (j >= 0 && BreakData.GetSentenceClass(cps[j]) == SentenceBreakClass.Sp)
+                    j = PreviousSignificantSentence(cps, j - 1);
+            while (j >= 0 && BreakData.GetSentenceClass(cps[j]) == SentenceBreakClass.Close)
+                j = PreviousSignificantSentence(cps, j - 1);
+            if (j < 0) return SentenceBreakClass.Other;
+
+            var c = BreakData.GetSentenceClass(cps[j]);
+            return c == SentenceBreakClass.ATerm || c == SentenceBreakClass.STerm
+                ? c : SentenceBreakClass.Other;
+        }
+
+        /// <summary>
+        /// SB8's right context: <c>(¬(OLetter|Upper|Lower|Sep|CR|LF|STerm|ATerm))* Lower</c>,
+        /// the rule that keeps "etc. and so on" one sentence while "Wait. Then
+        /// go." is two. The star is unbounded, so this is the one sentence rule
+        /// that cannot be decided from a fixed window: an arbitrary run of
+        /// digits, spaces and punctuation may sit between the period and the
+        /// lowercase letter that settles it, and a windowed approximation breaks
+        /// exactly there. The scan is cheap in practice because any letter or
+        /// terminator ends it, which in real prose is the very next word.
+        /// </summary>
+        private static bool LowerAheadOfSB8(List<int> cps, int from)
+        {
+            for (int j = from; j < cps.Count; j++)
+            {
+                var c = BreakData.GetSentenceClass(cps[j]);
+                if (c == SentenceBreakClass.Lower) return true;
+                if (c == SentenceBreakClass.OLetter || c == SentenceBreakClass.Upper ||
+                    c == SentenceBreakClass.STerm || c == SentenceBreakClass.ATerm ||
+                    IsParagraphSeparator(c)) return false;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Index of the last codepoint at or before <paramref name="from"/> that
+        /// SB5 does not skip; -1 if there is none. A ParaSep stops the skip: SB4
+        /// has already broken there, so the ignorables after it open a new
+        /// sentence rather than attaching to the separator.
+        /// </summary>
+        private static int PreviousSignificantSentence(List<int> cps, int from)
+        {
+            for (int j = from; j >= 0; j--)
+            {
+                var c = BreakData.GetSentenceClass(cps[j]);
+                if (!IsIgnorable(c)) return j;
+                if (j == 0) return 0;
+                if (IsParagraphSeparator(BreakData.GetSentenceClass(cps[j - 1]))) return j;
+            }
             return -1;
         }
     }

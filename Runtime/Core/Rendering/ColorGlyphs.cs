@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using HappyText.Native;
+using OneText.Native;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// A decoded colour glyph: straight RGBA texels plus the glyph-space box

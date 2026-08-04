@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Word breaking for the scripts that do not write spaces: Thai, Lao,

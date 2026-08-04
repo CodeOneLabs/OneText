@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// The natives are laid out the way the loader expects.
@@ -17,7 +17,7 @@ namespace HappyText.Tests
     /// </summary>
     public class NativesTests
     {
-        private const string PluginRoot = "Packages/com.happytext.core/Runtime/Plugins";
+        private const string PluginRoot = "Packages/com.onetext.core/Runtime/Plugins";
 
         // Path, the one BuildTarget it may be enabled for, its CPU tag, and the
         // editor OS it serves (null = player only).

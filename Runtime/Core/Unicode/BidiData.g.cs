@@ -5,7 +5,7 @@
 // (https://www.unicode.org/license.txt). Do not edit by hand.
 // </auto-generated>
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     internal static class BidiData
     {

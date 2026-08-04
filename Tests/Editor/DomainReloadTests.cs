@@ -1,13 +1,13 @@
 using System.Collections;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// Two play sessions with Domain Reload disabled.
@@ -26,7 +26,7 @@ namespace HappyText.Tests
     /// </summary>
     public class DomainReloadTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         private bool _previousEnabled;
         private EnterPlayModeOptions _previousOptions;
@@ -71,9 +71,9 @@ namespace HappyText.Tests
                     canvasObject.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
 
                     var labelObject = new GameObject("Label",
-                        typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                        typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
                     labelObject.transform.SetParent(canvasObject.transform, worldPositionStays: false);
-                    var label = labelObject.GetComponent<HappyTextLabel>();
+                    var label = labelObject.GetComponent<OneTextLabel>();
                     label.rectTransform.sizeDelta = new Vector2(400f, 120f);
                     label.SetFont(fontBytes);
                     label.Text = "Hamburgefonstiv";
@@ -104,7 +104,7 @@ namespace HappyText.Tests
                     // The watcher is what rebuilds meshes when the atlas moves tiles.
                     // It is a scene object, so it dies with the session while the
                     // static that guards its creation does not.
-                    Assert.IsNotNull(GameObject.Find("HappyText Atlas Watcher"),
+                    Assert.IsNotNull(GameObject.Find("OneText Atlas Watcher"),
                         $"session {session}: the atlas watcher was never re-created, so nothing will " +
                         "rebuild meshes after a compaction");
 

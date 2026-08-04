@@ -1,14 +1,14 @@
 using System;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Everything an input field does to a string, with no scene, no canvas and
     /// no input method attached: the committed text, the caret and selection,
     /// the edits, and the composition an IME parks on top of all of it.
     ///
-    /// It lives here rather than inside <c>HappyTextInputField</c> because the
+    /// It lives here rather than inside <c>OneTextInputField</c> because the
     /// bugs this milestone exists to avoid — a Korean syllable lost when focus
     /// moves, a backspace that eats committed text instead of the composition,
     /// a Chinese candidate list that splits a surrogate pair — are bugs about

@@ -18,7 +18,7 @@ field that composes (M12).
 
 Measured on an M-series Mac, 50 labels, Noto Sans 24px:
 
-| | HappyText | TextMeshPro |
+| | OneText | TextMeshPro |
 |---|---|---|
 | rebuild, same text | 51 µs/label | 62 µs/label |
 | rebuild, changed text, tiles cached | 56 µs/label | — |
@@ -168,7 +168,7 @@ reintroducing each bug and watching them go red.
 4. ~~**uGUI 2.6+ `ILayoutElement`.**~~ **Done.** UniText 2.8.1: the interface
    gained max-size members on newer Unity 6 editors and the package stopped
    compiling. uGUI 2.6 adds `maxWidth` and `maxHeight`; the label implements
-   them behind a `versionDefines` entry in `HappyText.UGUI.asmdef`, returning
+   them behind a `versionDefines` entry in `OneText.UGUI.asmdef`, returning
    -1 ("not set", the same convention flexible size uses). The expression is a
    bare `2.6.0`, which Unity reads as "2.6.0 or newer" — verified against the
    editor rather than assumed, because the obvious defensive rewrite
@@ -403,7 +403,7 @@ The all-in-one bet, made explicit: juicy text ships in the box. In the TMP
 world a dialogue box that types, shakes and fades is the engine plus a paid
 animation asset stacked on top, each maintaining its own model of "which
 character is where"; the commercial alternative sells editing as a separate
-module. HappyText's position is that rich text, emoji, animation and input
+module. OneText's position is that rich text, emoji, animation and input
 are one product — every feature, free, in one package.
 
 This is a milestone rather than a product because M8 already built the hard
@@ -463,7 +463,7 @@ that draws 2,350 Hangul syllables and some Latin is shipping tens of thousands
 of glyphs it will never rasterize, and those glyphs are the file.
 
 **Most of this is already here.** `CharsetRecorder` collects what a play
-session actually drew and `HappyTextCharset` stores it — that is the input a
+session actually drew and `OneTextCharset` stores it — that is the input a
 subsetter needs, and it was built for prewarming. And the subsetter itself
 ships in the binary we already load: the macOS HarfBuzz we bundle exports 31
 `hb_subset_*` symbols. This is a P/Invoke binding and an import-time asset
@@ -614,7 +614,7 @@ are strongest on.
 ## M11 — The Hub — **done**
 
 One editor window — Fonts, Styles, Charsets, Dictionaries, Atlas, Gallery,
-Doctor, Forensics (`Window > HappyText > Hub`) — because TMP's
+Doctor, Forensics (`Window > OneText > Hub`) — because TMP's
 lesson is that features scattered across Project Settings, asset inspectors
 and context menus effectively do not exist. Every tab pairs a view with the
 one action that view makes obvious.
@@ -708,7 +708,7 @@ explains why you would want to.
 whether a Japanese string will resolve through a Chinese face, and M10 built the
 machinery for that — `FontStack` takes a language per family — but nothing in
 the asset layer could set one, so every real project's chain was untagged and
-the check would have had nothing to read. `HappyFontAsset` now carries a
+the check would have had nothing to read. `OneFontAsset` now carries a
 language, the label and the charset pass it when they build their stacks, and
 Doctor reports both failures: a locale resolving through a face tagged for
 another language, and the quieter one — two Han locales sharing a chain where
@@ -850,6 +850,36 @@ and doing them separately means doing one of them twice. Authoring surface
 when it comes: fields on named styles (where "later decoration defaults"
 has been parked since M8) plus tags for spans, with the same
 defaults-visible treatment the effect table gives animation.
+
+**Decorations landed first, and the delivery constraint held.** Outline,
+shadow and glow ride in sixteen bytes of vertex channels the mesh was
+already carrying: TEXCOORD1, TEXCOORD3 and TEXCOORD2.yz were the second
+and third sweep-line samples, dead since joints moved inside the field
+with cluster-union rasterization, and written as an unused-slot sentinel
+ever since. So the cost is zero extra bytes per vertex, no extra canvas
+shader channel — Normal and Tangent stay off, where turning them on would
+bill every Image in the canvas seven floats for our drop shadow — and one
+material for decorated and undecorated labels alike. `Tests/Editor/
+DecorationTests.cs` holds that: same material, same vertex layout, same
+canvas channels, plain label beside decorated one.
+
+*What is smaller than the feature list makes it look.* Every decoration
+is capped at one **reach** — `GlyphRasterizer.SpreadPixels`, four texels,
+which is also the atlas padding. Past that the field is a flat "far
+outside" and there is nothing left to threshold, so an outline stops
+thickening and a shadow stops travelling. Four texels at the rasterized
+ppem is a quarter of the em at 16 px and four per cent of it at 100 px:
+decorations are proportionally bolder on small text than on large. Making
+them bigger means a wider spread, which costs atlas area on every glyph
+in every project whether it decorates or not — a trade nobody has asked
+for yet. Colour glyphs are skipped rather than approximated: a picture has
+no distance to threshold, and the colour atlas packs without the padding
+ring an offset sample would need.
+
+MSDF still slots in where it always did, and needs nothing from this: it
+changes the atlas format and the coverage maths, and one more value of the
+TEXCOORD2.w discriminator that already tells the colour atlas from the SDF
+one.
 
 ## M15 — Ruby, then vertical text
 

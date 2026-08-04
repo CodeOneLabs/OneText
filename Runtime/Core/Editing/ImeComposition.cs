@@ -1,4 +1,4 @@
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Text an input method is still composing — the Hangul syllable being

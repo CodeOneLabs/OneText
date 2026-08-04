@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Every string the project ships, laid out with its real font, style and
@@ -42,9 +42,9 @@ namespace HappyText.Editor
         /// <summary>Cells rendered per repaint, so a table of ten thousand strings still scrolls.</summary>
         private const int PreviewBudget = 60;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Gallery",
+            OneTextHub.Header("Gallery",
                 "Strings laid out headlessly, at the size and in the box they will have. " +
                 "Red means the text does not fit, or that no font in the chain can draw it.");
 
@@ -74,8 +74,8 @@ namespace HappyText.Editor
         private void DrawOneString()
         {
             _sample = EditorGUILayout.TextField("String", _sample);
-            var styles = HappyTextHub.AllStyles();
-            var fonts = HappyTextHub.AllFonts();
+            var styles = OneTextHub.AllStyles();
+            var fonts = OneTextHub.AllFonts();
 
             if (fonts.Count == 0)
             {
@@ -86,9 +86,9 @@ namespace HappyText.Editor
             EditorGUILayout.Space();
             foreach (var style in styles)
             {
-                var font = style.Sets(HappyTextStyle.Fields.Font) ? style.Font : null;
+                var font = style.Sets(OneTextStyle.Fields.Font) ? style.Font : null;
                 DrawRow(style.name, _sample, font,
-                    style.Sets(HappyTextStyle.Fields.Size) ? style.FontSize : _options.FontSize, null);
+                    style.Sets(OneTextStyle.Fields.Size) ? style.FontSize : _options.FontSize, null);
             }
 
             // Styles are how a project should choose type, and font assets are
@@ -97,7 +97,7 @@ namespace HappyText.Editor
                 DrawRow(font.FamilyName, _sample, font, _options.FontSize, font.Language);
         }
 
-        private void DrawRow(string label, string text, HappyFontAsset font, float size, string language)
+        private void DrawRow(string label, string text, OneFontAsset font, float size, string language)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -114,7 +114,7 @@ namespace HappyText.Editor
 
         // ---------------------------------------------------- every string
 
-        private void DrawEveryString(HappyTextHub hub)
+        private void DrawEveryString(OneTextHub hub)
         {
             hub.DrawStringFolders();
             using (new EditorGUILayout.HorizontalScope())
@@ -175,15 +175,15 @@ namespace HappyText.Editor
                 if (_preview && _shown <= PreviewBudget)
                 {
                     var style = cell.Style;
-                    var font = style != null && style.Sets(HappyTextStyle.Fields.Font)
+                    var font = style != null && style.Sets(OneTextStyle.Fields.Font)
                         ? style.Font
-                        : HappyTextSettings.Instance != null
-                            ? HappyTextSettings.Instance.DefaultFont
+                        : OneTextSettings.Instance != null
+                            ? OneTextSettings.Instance.DefaultFont
                             : null;
                     var texture = Preview(
                         $"{cell.Entry.Source}|{cell.Entry.Key}|{cell.StyleName}|{_options.FontSize}",
                         cell.Entry.Value, font, cell.Entry.Locale,
-                        style != null && style.Sets(HappyTextStyle.Fields.Size)
+                        style != null && style.Sets(OneTextStyle.Fields.Size)
                             ? style.FontSize : _options.FontSize,
                         (int)rect.width, (int)rect.height);
                     if (texture != null) GUI.DrawTexture(rect, texture, ScaleMode.ScaleAndCrop);
@@ -224,17 +224,17 @@ namespace HappyText.Editor
             return style;
         }
 
-        private void Rebuild(HappyTextHub hub)
+        private void Rebuild(OneTextHub hub)
         {
             ClearPreviews();
             _scan = TextSourceScanner.Scan(hub.StringFolders);
-            var styles = HappyTextHub.AllStyles();
+            var styles = OneTextHub.AllStyles();
             _cells = StringGallery.Measure(_scan.Entries, styles, _options);
         }
 
         // ------------------------------------------------------------ previews
 
-        private Texture2D Preview(string key, string text, HappyFontAsset font, string language,
+        private Texture2D Preview(string key, string text, OneFontAsset font, string language,
             float size, int width, int height)
         {
             if (width <= 0 || height <= 0) return null;

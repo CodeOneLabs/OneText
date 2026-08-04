@@ -3,7 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Sets the import settings on the vendored HarfBuzz binaries.
@@ -20,7 +20,7 @@ namespace HappyText.Editor
     /// </summary>
     public static class NativePluginSettings
     {
-        private const string PluginRoot = "Packages/com.happytext.core/Runtime/Plugins";
+        private const string PluginRoot = "Packages/com.onetext.core/Runtime/Plugins";
 
         private readonly struct Target
         {
@@ -61,7 +61,7 @@ namespace HappyText.Editor
             new Target("iOS/libHarfBuzzSharp.xcframework", "iOS", "AnyCPU", null),
         };
 
-        [MenuItem("Tools/HappyText/Apply Native Plugin Settings")]
+        [MenuItem("Tools/OneText/Apply Native Plugin Settings")]
         public static void Apply()
         {
             var applied = new List<string>();
@@ -71,7 +71,7 @@ namespace HappyText.Editor
                 var importer = AssetImporter.GetAtPath(path) as PluginImporter;
                 if (importer == null)
                 {
-                    Debug.LogWarning($"HappyText: no plugin at {path} — skipped.");
+                    Debug.LogWarning($"OneText: no plugin at {path} — skipped.");
                     continue;
                 }
 
@@ -111,21 +111,21 @@ namespace HappyText.Editor
             }
 
             AssetDatabase.SaveAssets();
-            Debug.Log($"HappyText: applied native plugin settings to {applied.Count} binaries:\n  " +
+            Debug.Log($"OneText: applied native plugin settings to {applied.Count} binaries:\n  " +
                 string.Join("\n  ", applied));
         }
 
-        /// <summary>Batch-mode entry point: `-executeMethod HappyText.Editor.NativePluginSettings.ApplyBatch`.</summary>
+        /// <summary>Batch-mode entry point: `-executeMethod OneText.Editor.NativePluginSettings.ApplyBatch`.</summary>
         public static void ApplyBatch()
         {
             Apply();
             EditorApplication.Exit(0);
         }
 
-        [MenuItem("Tools/HappyText/Report Native Plugin Coverage")]
+        [MenuItem("Tools/OneText/Report Native Plugin Coverage")]
         public static void Report()
         {
-            var report = new System.Text.StringBuilder("HappyText native plugins:\n");
+            var report = new System.Text.StringBuilder("OneText native plugins:\n");
             foreach (var target in Targets)
             {
                 string path = $"{PluginRoot}/{target.Path}";

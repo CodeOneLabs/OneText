@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>Horizontal placement of each line inside the layout box.</summary>
     public enum TextAlignment

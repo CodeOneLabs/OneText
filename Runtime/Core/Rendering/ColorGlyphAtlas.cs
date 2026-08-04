@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// The RGBA companion to <see cref="GlyphAtlas"/>: colour emoji and inline
@@ -50,7 +50,7 @@ namespace HappyText
             {
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
-                name = "HappyText Color Atlas",
+                name = "OneText Color Atlas",
                 // Same reason as the SDF atlas: a managed reference outliving
                 // the play session must not be left holding a destroyed texture.
                 hideFlags = HideFlags.HideAndDontSave,

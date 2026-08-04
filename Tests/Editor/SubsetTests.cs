@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// Font subsetting.
@@ -19,9 +19,9 @@ namespace HappyText.Tests
     /// </summary>
     public class SubsetTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
-        private const string VariableFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansVariable.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string VariableFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansVariable.ttf";
 
         private static byte[] Bytes(string packagePath) =>
             File.ReadAllBytes(Path.GetFullPath(packagePath));
@@ -214,7 +214,7 @@ namespace HappyText.Tests
         {
             // The input a subsetter needs is the one CharsetRecorder already
             // collects, which is most of why this milestone was small.
-            var charset = ScriptableObject.CreateInstance<HappyTextCharset>();
+            var charset = ScriptableObject.CreateInstance<OneTextCharset>();
             try
             {
                 charset.Characters = "Hamburgefonstiv";

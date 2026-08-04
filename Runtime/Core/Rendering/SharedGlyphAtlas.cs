@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// The process-wide glyph atlas and the material that samples it.
@@ -14,7 +14,7 @@ namespace HappyText
     /// </summary>
     public static class SharedGlyphAtlas
     {
-        private const string ShaderName = "HappyText/SDF";
+        private const string ShaderName = "OneText/SDF";
 
         private static GlyphAtlas s_atlas;
         private static ColorGlyphAtlas s_colorAtlas;
@@ -89,13 +89,28 @@ namespace HappyText
         /// <summary>Points the shared material at a newly built atlas.</summary>
         private static void Rebind(GlyphAtlas atlas)
         {
-            if (s_material != null && atlas != null)
-                s_material.SetTexture("_GlyphTex", atlas.Texture);
+            if (s_material != null && atlas != null) BindGlyphTexture(atlas);
+        }
+
+        /// <summary>
+        /// The atlas texture and its texel size, which always travel together.
+        /// The shadow half of a text decoration turns an offset in texels into
+        /// one in uv, and Unity documents the automatic <c>_TexelSize</c>
+        /// companion for 2D textures rather than for arrays — so it is set here
+        /// rather than assumed, where forgetting it would be a shadow sitting on
+        /// top of its own glyph.
+        /// </summary>
+        private static void BindGlyphTexture(GlyphAtlas atlas)
+        {
+            s_material.SetTexture("_GlyphTex", atlas.Texture);
+            float size = atlas.Texture.width;
+            s_material.SetVector("_GlyphTexelSize",
+                new Vector4(1f / size, 1f / atlas.Texture.height, size, atlas.Texture.height));
         }
 
         private static GlyphAtlas Create()
         {
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             s_atlas = new GlyphAtlas(settings != null
                 ? settings.AtlasSettings
                 : GlyphAtlasSettings.Default);
@@ -105,7 +120,7 @@ namespace HappyText
             if (Application.isPlaying && settings != null && settings.PrewarmCharset != null)
             {
                 var report = settings.PrewarmCharset.Prewarm(s_atlas);
-                if (report.Baked > 0) Debug.Log($"HappyText {report}");
+                if (report.Baked > 0) Debug.Log($"OneText {report}");
             }
             return s_atlas;
         }
@@ -123,7 +138,7 @@ namespace HappyText
         /// </summary>
         public static void Reconfigure(bool force)
         {
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             var wanted = settings != null ? settings.AtlasSettings : GlyphAtlasSettings.Default;
             if (!force && s_atlas != null && s_atlas.Settings.Equals(wanted)) return;
 
@@ -152,10 +167,10 @@ namespace HappyText
                 }
                 s_material = new Material(shader)
                 {
-                    name = "HappyText SDF (shared)",
+                    name = "OneText SDF (shared)",
                     hideFlags = HideFlags.HideAndDontSave,
                 };
-                s_material.SetTexture("_GlyphTex", Atlas.Texture);
+                BindGlyphTexture(Atlas);
                 // Only if one exists: creating the colour atlas here would cost
                 // 4 MB to every project that never draws an emoji.
                 if (s_colorAtlas != null && s_colorAtlas.IsUsable)

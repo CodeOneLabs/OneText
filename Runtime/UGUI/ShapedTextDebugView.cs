@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// M1 proof-of-life component: shapes a string with HarfBuzz and renders
@@ -10,7 +10,7 @@ namespace HappyText.UGUI
     /// debug view — the real SDF-based renderer arrives in M2. It exists so
     /// that "correct Arabic inside a Canvas" is demonstrable from day one.
     /// </summary>
-    [AddComponentMenu("HappyText/Shaped Text Debug View")]
+    [AddComponentMenu("OneText/Shaped Text Debug View")]
     public sealed class ShapedTextDebugView : MaskableGraphic
     {
         [Tooltip("Font file bytes (rename .ttf to .ttf.bytes to import as TextAsset).")]

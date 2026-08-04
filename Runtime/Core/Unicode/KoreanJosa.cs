@@ -1,4 +1,4 @@
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Korean postposition selection — 조사.

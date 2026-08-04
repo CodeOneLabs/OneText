@@ -2,10 +2,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using HappyText.Unicode;
+using OneText.Unicode;
 using NUnit.Framework;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// Runs the official UCD conformance files for line breaking (UAX #14) and
@@ -13,7 +13,7 @@ namespace HappyText.Tests
     /// </summary>
     public class SegmentationTests
     {
-        private const string DataDir = "Packages/com.happytext.core/Tests/UnicodeData/";
+        private const string DataDir = "Packages/com.onetext.core/Tests/UnicodeData/";
 
         /// <summary>
         /// Parses a test line such as "÷ 0020 × 0308 ÷ 0041 ÷" into the sample
@@ -86,6 +86,12 @@ namespace HappyText.Tests
         public void Passes_Complete_WordBreakTest()
         {
             AssertSegmentation("WordBreakTest.txt", 1800, TextSegmenter.WordBoundaries);
+        }
+
+        [Test]
+        public void Passes_Complete_SentenceBreakTest()
+        {
+            AssertSegmentation("SentenceBreakTest.txt", 500, TextSegmenter.SentenceBoundaries);
         }
 
         private static void AssertSegmentation(string file, int minimumCases,

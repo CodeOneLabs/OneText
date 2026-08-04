@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// The effects that ship in the box, and the registry markup looks them up
@@ -357,13 +357,25 @@ namespace HappyText
         // difference between "the label has been alive for two seconds" and
         // "this character's turn just came". A typewriter with a fade has to
         // mean the second one.
+        //
+        // Every one of them is also ISettlingTextEffect, reporting the same
+        // duration it already clamps its own t against. That is what lets a
+        // dialogue box — an appearance effect over a long string with no for= —
+        // stop ticking once the text has arrived, instead of re-emitting the
+        // mesh for the rest of the label's life to redraw a finished fade. The
+        // ambient effects above deliberately do not implement it: they never end
+        // and a label carrying one must never stop.
 
-        private readonly struct FadeIn : ITextEffect
+        private readonly struct FadeIn : ITextEffect, ISettlingTextEffect
         {
             private readonly float _duration;
 
             public FadeIn(in TextEffectParameters p) =>
                 _duration = float.IsNaN(p.Speed) ? 0.25f : Mathf.Max(0.0001f, p.Speed);
+
+            // Clamp01 above: at TimeSinceReveal == _duration the alpha is 1 and
+            // nothing past it moves.
+            public float SettleSeconds => _duration;
 
             public TextEffectOutput Evaluate(in TextEffectInput input)
             {
@@ -374,7 +386,7 @@ namespace HappyText
             }
         }
 
-        private readonly struct RiseIn : ITextEffect
+        private readonly struct RiseIn : ITextEffect, ISettlingTextEffect
         {
             private readonly float _amplitude, _duration;
 
@@ -383,6 +395,8 @@ namespace HappyText
                 _amplitude = float.IsNaN(p.Amplitude) ? 10f : p.Amplitude;
                 _duration = float.IsNaN(p.Speed) ? 0.3f : Mathf.Max(0.0001f, p.Speed);
             }
+
+            public float SettleSeconds => _duration;
 
             public TextEffectOutput Evaluate(in TextEffectInput input)
             {
@@ -401,7 +415,7 @@ namespace HappyText
         /// arrives politely, pop arrives with a "toc". amp scales the
         /// overshoot, speed is the duration, like every appearance effect.
         /// </summary>
-        private readonly struct PopIn : ITextEffect
+        private readonly struct PopIn : ITextEffect, ISettlingTextEffect
         {
             private readonly float _overshoot, _duration;
 
@@ -410,6 +424,10 @@ namespace HappyText
                 _overshoot = 1.70158f * (float.IsNaN(p.Amplitude) ? 1f : Mathf.Max(0f, p.Amplitude));
                 _duration = float.IsNaN(p.Speed) ? 0.25f : Mathf.Max(0.0001f, p.Speed);
             }
+
+            // The overshoot is inside the duration — the back-out ease has
+            // already crossed 1, peaked and settled by the time t reaches it.
+            public float SettleSeconds => _duration;
 
             public TextEffectOutput Evaluate(in TextEffectInput input)
             {
@@ -428,7 +446,7 @@ namespace HappyText
         /// Falls in from above and lands with one small bounce — rise's
         /// heavier sibling. amp is the drop height, speed the duration.
         /// </summary>
-        private readonly struct DropIn : ITextEffect
+        private readonly struct DropIn : ITextEffect, ISettlingTextEffect
         {
             private readonly float _height, _duration;
 
@@ -437,6 +455,10 @@ namespace HappyText
                 _height = float.IsNaN(p.Amplitude) ? 14f : p.Amplitude;
                 _duration = float.IsNaN(p.Speed) ? 0.35f : Mathf.Max(0.0001f, p.Speed);
             }
+
+            // The rebound is inside the duration: the second arc dies on the
+            // floor exactly at t=1, so there is nothing left after it.
+            public float SettleSeconds => _duration;
 
             public TextEffectOutput Evaluate(in TextEffectInput input)
             {
@@ -453,7 +475,7 @@ namespace HappyText
             }
         }
 
-        private readonly struct SwellIn : ITextEffect
+        private readonly struct SwellIn : ITextEffect, ISettlingTextEffect
         {
             private readonly float _amplitude, _duration;
 
@@ -462,6 +484,8 @@ namespace HappyText
                 _amplitude = float.IsNaN(p.Amplitude) ? 0.6f : p.Amplitude;
                 _duration = float.IsNaN(p.Speed) ? 0.25f : Mathf.Max(0.0001f, p.Speed);
             }
+
+            public float SettleSeconds => _duration;
 
             public TextEffectOutput Evaluate(in TextEffectInput input)
             {

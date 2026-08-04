@@ -1,4 +1,4 @@
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// One positioned glyph produced by shaping. All metrics are in font

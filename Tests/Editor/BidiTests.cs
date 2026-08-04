@@ -1,13 +1,13 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.Unicode;
+using OneText.Unicode;
 using NUnit.Framework;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     public class BidiTests
     {
-        private const string TestFile = "Packages/com.happytext.core/Tests/UnicodeData/BidiCharacterTest.txt";
+        private const string TestFile = "Packages/com.onetext.core/Tests/UnicodeData/BidiCharacterTest.txt";
 
         [Test]
         public void Passes_Complete_BidiCharacterTest()

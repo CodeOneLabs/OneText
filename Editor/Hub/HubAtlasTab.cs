@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// What the atlas holds, split by where it came from, and the button that
@@ -24,7 +24,7 @@ namespace HappyText.Editor
         private static readonly Color Runtime = new Color(0.98f, 0.72f, 0.30f);
         private static readonly Color Free = new Color(0.28f, 0.30f, 0.34f);
 
-        private HappyTextCharset _promoteInto;
+        private OneTextCharset _promoteInto;
 
         // Evictions per sample, so the shape of the pressure is visible rather
         // than a single number that only ever goes up.
@@ -34,9 +34,9 @@ namespace HappyText.Editor
         private int _lastEvictions;
         private double _lastSample;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Atlas",
+            OneTextHub.Header("Atlas",
                 "Live occupancy of the shared glyph atlas. Prewarmed tiles were predicted by a " +
                 "charset; runtime tiles were discovered by a frame that needed them.");
 
@@ -226,7 +226,7 @@ namespace HappyText.Editor
                 $"budget is {Megabytes(stats.CapacityPixels)}. {recommended} would hold it.",
                 MessageType.Warning);
             if (GUILayout.Button("Open Project Settings"))
-                SettingsService.OpenProjectSettings("Project/HappyText");
+                SettingsService.OpenProjectSettings("Project/OneText");
         }
 
         private static GlyphAtlasSettings SmallestBudgetFor(long neededPixels, int preferredSize)
@@ -265,13 +265,13 @@ namespace HappyText.Editor
             {
                 EditorGUILayout.HelpBox(
                     "Character recording is off, so there is nothing to promote. Turn on " +
-                    "'Record Charset In Play Mode' in Project Settings > HappyText and play.",
+                    "'Record Charset In Play Mode' in Project Settings > OneText and play.",
                     MessageType.Info);
                 return;
             }
 
-            _promoteInto = (HappyTextCharset)EditorGUILayout.ObjectField("Into charset",
-                _promoteInto, typeof(HappyTextCharset), false);
+            _promoteInto = (OneTextCharset)EditorGUILayout.ObjectField("Into charset",
+                _promoteInto, typeof(OneTextCharset), false);
 
             using (new EditorGUI.DisabledScope(_promoteInto == null ||
                 CharsetRecorder.CodepointCount == 0))
@@ -293,7 +293,7 @@ namespace HappyText.Editor
             AssetDatabase.SaveAssets();
 
             int after = _promoteInto.Codepoints().Count;
-            Debug.Log($"HappyText: promoted {after - before:n0} new character(s) into " +
+            Debug.Log($"OneText: promoted {after - before:n0} new character(s) into " +
                 $"{_promoteInto.name} ({after:n0} total).", _promoteInto);
         }
 

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// The line-breaking and spacing rules East Asian typography specs call

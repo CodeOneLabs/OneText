@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>What a prewarm pass managed to do.</summary>
     public struct PrewarmReport
@@ -142,8 +142,8 @@ namespace HappyText
             report.Fill = atlas.GetStats().UsedFraction;
             if (report.StoppedAtBudget)
             {
-                Debug.LogWarning($"HappyText {report}. Raise the atlas budget in " +
-                    "Project Settings > HappyText, or prewarm fewer characters/sizes.");
+                Debug.LogWarning($"OneText {report}. Raise the atlas budget in " +
+                    "Project Settings > OneText, or prewarm fewer characters/sizes.");
             }
             return report;
         }

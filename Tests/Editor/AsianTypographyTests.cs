@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.Unicode;
+using OneText.Unicode;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M10: the rules East Asian typography specs define and UAX #14 leaves to
@@ -18,9 +18,9 @@ namespace HappyText.Tests
     /// </summary>
     public class AsianTypographyTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ColorFontPath = "Packages/com.happytext.core/Tests/Fonts/ColorGlyphs.ttf";
-        private const string LoclFontPath = "Packages/com.happytext.core/Tests/Fonts/LoclRegional.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ColorFontPath = "Packages/com.onetext.core/Tests/Fonts/ColorGlyphs.ttf";
+        private const string LoclFontPath = "Packages/com.onetext.core/Tests/Fonts/LoclRegional.ttf";
 
         private static LineBreaker.Opportunity[] Analyze(string text,
             AsianTypography.Kinsoku kinsoku = AsianTypography.Kinsoku.Off, bool korean = false)

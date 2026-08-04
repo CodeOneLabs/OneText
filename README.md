@@ -1,28 +1,30 @@
-# HappyText
+# OneText
 
 **Free, open-source text engine for Unity. Every language, shaped correctly.**
 
-HappyText brings real OpenType text shaping to Unity — the same approach used by
+OneText brings real OpenType text shaping to Unity — the same approach used by
 Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **early development (M0–M12 done)**. Shaping, SDF rendering, the
+> Status: **v0.1.0 — the first public release.** Shaping, SDF rendering, the
 > Unicode algorithms, layout, the uGUI components, a per-tile atlas, natives
 > for every platform but WebGL, rich text with named styles, colour emoji and
 > inline sprites, tag-driven animation, font subsetting, Asian typography
 > (kinsoku, punctuation compression, Thai dictionary breaking, the josa tag),
-> the Hub — one window for fonts, charsets, dictionaries, the atlas, a string
-> gallery and Doctor, the renderability lint that CI can fail a merge on — and
-> an input field that composes: Korean, Japanese and Chinese input methods
-> draw inline at the caret and keep the last syllable when focus moves. Next
-> up: WebGL and a browser demo. Star/watch to follow along.
+> text decorations (outline, shadow, glow — without splitting a single draw
+> call), the Hub — one window for fonts, charsets, dictionaries, the atlas, a
+> string gallery and Doctor, the renderability lint that CI can fail a merge
+> on — and an input field that composes: Korean, Japanese and Chinese input
+> methods draw inline at the caret and keep the last syllable when focus
+> moves. Next up: WebGL and a browser demo, then MSDF. Star/watch to follow
+> along.
 
 ## Why
 
 Unity's built-in text solutions cannot correctly shape complex scripts. If your
 game ships in Arabic, Hindi, Thai, or any script that needs contextual glyph
-substitution, you have been living with workarounds. HappyText's goal is simple:
+substitution, you have been living with workarounds. OneText's goal is simple:
 **correct text rendering should not be a paid feature.**
 
 ## Design pillars
@@ -59,16 +61,31 @@ substitution, you have been living with workarounds. HappyText's goal is simple:
 | M6 | Atlas at scale: per-tile eviction, defragmentation, prewarm charsets, configurable budget, partial upload — **done** |
 | M7 | Platform natives: Windows/Linux/Android/iOS — **done** (WebGL comes later, with the demo) |
 | M8 | **done** — Rich text markup; named styles (edit one asset, every label follows); inline sprites & emoji (ZWJ sequences, flags, skin tones); cluster-aware reveal + vertex-hook API |
-| M9 | **done** — Tag-driven text animation: typewriter, per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
+| M9 | **done** — Tag-driven text animation: typewriter (reveal by grapheme / orthographic cluster / syllable, speed, per-punctuation pauses incl. CJK & Thai, `<wait=0.5>`, skip, per-unit callback), per-cluster effects (wave/shake/fade…), custom-effect API — in the box, not a paid add-on |
 | M10 | **done** — Asian typography: locale-aware fallback & `locl`, kinsoku/금칙 tailorings, punctuation compression, CJK–Latin spacing, dictionary line breaking (Thai/Lao/Khmer/Burmese), Korean josa tag |
-| M11 | **done** — The Hub: one tooling window (Window > HappyText > Hub) — charset folder scan with an import hook, ICU dictionary import with before/after coverage, atlas occupancy pie + demand-based budget advice + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint, exits 1), glyph forensics naming the UAX #14 rule, in-build diagnostic overlay |
+| M11 | **done** — The Hub: one tooling window (Window > OneText > Hub) — charset folder scan with an import hook, ICU dictionary import with before/after coverage, atlas occupancy pie + demand-based budget advice + one-click prewarm promotion, string gallery with per-locale overflow flags, Doctor (CI renderability lint, exits 1), glyph forensics naming the UAX #14 rule, in-build diagnostic overlay |
 | M12 | **done** — Text editing that survives an IME: inline composition with underline and Japanese clause highlight, no syllable lost or doubled when focus moves, composition keys left to the IME, read-only refuses composition, Input Manager + Input System + mobile soft-keyboard backends |
 | M13 | WebGL (HarfBuzz to wasm) + playable browser demo |
-| M14 | MSDF rendering (sharp junction corners) + decorations: outline, glow, underlay |
+| M14 | Decorations — `<outline> <shadow> <glow>`, on named styles or as spans, carried in vertex channels the mesh already had, so a decorated label still batches with a plain one — **done**; MSDF rendering (sharp junction corners) still to come |
 | M15 | Ruby (furigana), then vertical writing |
 
 See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the reasoning and the measurements
 behind each of these.
+
+## Installing
+
+In Unity, open **Window > Package Manager**, press **+**, choose
+**Add package from git URL…**, and paste:
+
+```
+https://github.com/CodeOneLabs/OneText.git
+```
+
+That is the whole install — the HarfBuzz/FreeType natives ship inside the
+package. Then use **GameObject > UI > OneText Label** (or add the
+`OneTextLabel` component) and assign a font. Shipping Thai, Lao,
+Khmer or Burmese? Import the **Word-break dictionaries** sample from the
+package's Samples tab so those scripts wrap on real word boundaries.
 
 ## Requirements
 

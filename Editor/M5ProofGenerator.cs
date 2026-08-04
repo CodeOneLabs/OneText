@@ -1,32 +1,32 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M5: input-field caret and selection
     /// (including RTL), and clickable link ranges with their hit-test boxes
     /// drawn underneath so the geometry can be checked by eye.
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M5ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M5ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M5ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
 
-            RenderInputFields(Path.Combine(outDir, "happytext-m5-input.png"));
-            RenderLinks(Path.Combine(outDir, "happytext-m5-links.png"));
+            RenderInputFields(Path.Combine(outDir, "onetext-m5-input.png"));
+            RenderLinks(Path.Combine(outDir, "onetext-m5-links.png"));
             Debug.Log($"M5 proof written to {outDir}");
         }
 
@@ -89,7 +89,7 @@ namespace HappyText.Editor
             boxRect.anchoredPosition = Vector2.zero;
             boxes.transform.SetAsFirstSibling();
 
-            var highlight = boxes.AddComponent<HappyTextCaret>();
+            var highlight = boxes.AddComponent<OneTextCaret>();
             highlight.SelectionColor = new Color(0.24f, 0.50f, 0.87f, 0.45f);
 
             var rects = new List<Rect>();
@@ -112,7 +112,7 @@ namespace HappyText.Editor
         private sealed class Scene
         {
             public readonly GameObject CanvasGo;
-            public readonly List<HappyTextInputField> Fields = new List<HappyTextInputField>();
+            public readonly List<OneTextInputField> Fields = new List<OneTextInputField>();
             private readonly Camera _camera;
             private readonly RenderTexture _target;
             private readonly int _width, _height;
@@ -164,12 +164,12 @@ namespace HappyText.Editor
             }
         }
 
-        private static HappyTextLabel LabelObject(Scene scene, string fontPath, Rect rect, float size,
+        private static OneTextLabel LabelObject(Scene scene, string fontPath, Rect rect, float size,
             Transform parent = null)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(parent != null ? parent : scene.CanvasGo.transform, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
 
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 1f);
@@ -188,7 +188,7 @@ namespace HappyText.Editor
         }
 
         /// <summary>An input field with a background, text label and placeholder.</summary>
-        private static HappyTextInputField Field(Scene scene, string fontPath, Rect rect, bool focus = true)
+        private static OneTextInputField Field(Scene scene, string fontPath, Rect rect, bool focus = true)
         {
             var root = new GameObject("InputField", typeof(RectTransform), typeof(CanvasRenderer));
             root.transform.SetParent(scene.CanvasGo.transform, false);
@@ -214,7 +214,7 @@ namespace HappyText.Editor
             placeholder.color = new Color(1f, 1f, 1f, 0.35f);
             placeholder.raycastTarget = false;
 
-            var field = root.AddComponent<HappyTextInputField>();
+            var field = root.AddComponent<OneTextInputField>();
             var serialized = new SerializedObject(field);
             serialized.FindProperty("_textComponent").objectReferenceValue = text;
             serialized.FindProperty("_placeholder").objectReferenceValue = placeholder;

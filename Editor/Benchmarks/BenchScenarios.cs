@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText.Benchmarks
+namespace OneText.Benchmarks
 {
     /// <summary>
     /// The compound scenarios: scenes that stress several things at once,
@@ -45,6 +45,12 @@ namespace HappyText.Benchmarks
                 scene.Frame(subject, () => subject.SetText(labels[index], corpus.Line()));
             }
 
+            // Everything above is setup: prewarming the atlas and filling the
+            // scene have already done most of the session's glyph work, and
+            // counting it into totals that are then divided by the frame count
+            // reports it as a per-frame cost it never was.
+            run.SetupNotes = AtlasDiagnostics.TakeSetupSummary();
+
             for (int frame = 0; frame < frames; frame++)
             {
                 int slot = frame % lines;
@@ -66,7 +72,7 @@ namespace HappyText.Benchmarks
         /// language switch a third of the way in. The switch is the interesting
         /// part: it floods the atlas with glyphs nobody has seen, which is
         /// exactly the case a dynamic atlas is supposed to handle and the one
-        /// where HappyText used to be slower than a pre-baked atlas.
+        /// where OneText used to be slower than a pre-baked atlas.
         /// </summary>
         public static BenchRun GlobalUi(ITextSubject subject, int frames = 600)
         {
@@ -95,6 +101,12 @@ namespace HappyText.Benchmarks
                 scene.Frame(subject, () => subject.SetText(all[index], language.Short(index)));
             }
 
+            // Everything above is setup: prewarming the atlas and filling the
+            // scene have already done most of the session's glyph work, and
+            // counting it into totals that are then divided by the frame count
+            // reports it as a per-frame cost it never was.
+            run.SetupNotes = AtlasDiagnostics.TakeSetupSummary();
+
             for (int frame = 0; frame < frames; frame++)
             {
                 // Two switches: a fresh script at frame 300, then back to Latin
@@ -113,6 +125,70 @@ namespace HappyText.Benchmarks
                     if (tick == frames / 2 || tick == frames * 3 / 4)
                         for (int i = 0; i < staticLabels; i++)
                             subject.SetText(all[i], current.Short(i));
+                }));
+            }
+
+            run.TextureBytes = subject.TextureMemoryBytes;
+            run.Notes = subject.Describe();
+            subject.Teardown();
+            return run;
+        }
+
+        // ------------------------------------------------- C4: the workload matrix
+
+        /// <summary>
+        /// One cell of the workload matrix: N labels, R of them retexted every
+        /// frame, drawing from a corpus whose novelty is a parameter.
+        ///
+        /// C2 and C3 each move two variables at once — C2 has few long labels
+        /// AND a stream of unseen glyphs, C3 has many short labels AND a warm
+        /// atlas — so neither can say which of the two a change acted on. This
+        /// varies rebuild count and glyph novelty independently, at a fixed
+        /// string length, which is what makes "the fix moved the cell it was
+        /// aimed at and left the others alone" a statement the numbers can
+        /// support.
+        ///
+        /// <paramref name="reuse"/> 1 draws only from the prewarmed vocabulary,
+        /// so the atlas stays warm and the frame is layout and mesh work; 0
+        /// draws new characters every time, so the frame is glyph baking.
+        /// </summary>
+        public static BenchRun Churn(ITextSubject subject, string name, int frames,
+            int labels, int rebuildsPerFrame, float reuse)
+        {
+            var corpus = new BenchCorpus(seed: 4321, BenchCorpus.Language.Mixed, reuse);
+            var run = new BenchRun { Scenario = name, Subject = subject.Name };
+
+            using var scene = new BenchScene();
+            subject.Setup();
+            // Both novelty settings prewarm the same vocabulary, so the only
+            // difference between the warm and novel cells is whether the text
+            // stays inside it.
+            (subject as IPrewarmable)?.Prewarm(corpus.CommonCodepoints(), new[] { 24f });
+
+            var all = new List<object>(labels);
+            for (int i = 0; i < labels; i++)
+            {
+                var rect = new Rect((i % 20) * 60f, (i / 20) * 26f, 240f, 26f);
+                all.Add(subject.CreateLabel(scene.Canvas.transform, rect, 24f, fontIndex: 2));
+            }
+            for (int i = 0; i < labels; i++)
+            {
+                int index = i;
+                scene.Frame(subject, () => subject.SetText(all[index], corpus.Line(3)));
+            }
+
+            run.SetupNotes = AtlasDiagnostics.TakeSetupSummary();
+
+            int cursor = 0;
+            for (int frame = 0; frame < frames; frame++)
+            {
+                run.Samples.Add(scene.Frame(subject, () =>
+                {
+                    for (int i = 0; i < rebuildsPerFrame; i++)
+                    {
+                        subject.SetText(all[cursor], corpus.Line(3));
+                        cursor = (cursor + 1) % labels;
+                    }
                 }));
             }
 
@@ -154,6 +230,12 @@ namespace HappyText.Benchmarks
                 int index = i;
                 scene.Frame(subject, () => subject.SetText(plates[index], names.Short(index)));
             }
+
+            // Everything above is setup: prewarming the atlas and filling the
+            // scene have already done most of the session's glyph work, and
+            // counting it into totals that are then divided by the frame count
+            // reports it as a per-frame cost it never was.
+            run.SetupNotes = AtlasDiagnostics.TakeSetupSummary();
 
             for (int frame = 0; frame < frames; frame++)
             {

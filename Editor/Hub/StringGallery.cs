@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using UnityEngine;
-using HappyText.Unicode;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>One string, laid out in one style, measured against one box.</summary>
     public struct GalleryCell
@@ -10,7 +10,7 @@ namespace HappyText.Editor
         public TextEntry Entry;
 
         /// <summary>Style this cell was laid out with, or null for the project default.</summary>
-        public HappyTextStyle Style;
+        public OneTextStyle Style;
 
         public string StyleName;
 
@@ -71,14 +71,14 @@ namespace HappyText.Editor
     {
         /// <summary>Measures each string against each style. Order is strings-major, so a row is one string.</summary>
         public static List<GalleryCell> Measure(IReadOnlyList<TextEntry> entries,
-            IReadOnlyList<HappyTextStyle> styles, in GalleryOptions options)
+            IReadOnlyList<OneTextStyle> styles, in GalleryOptions options)
         {
             var cells = new List<GalleryCell>();
             if (entries == null || entries.Count == 0) return cells;
 
             var engine = new TextLayoutEngine();
             var result = new TextLayoutResult();
-            var stacks = new Dictionary<HappyTextStyle, FontStack>();
+            var stacks = new Dictionary<OneTextStyle, FontStack>();
             var projectStack = TextDoctor.ProjectFontStack();
 
             int styleCount = styles == null || styles.Count == 0 ? 1 : styles.Count;
@@ -95,7 +95,7 @@ namespace HappyText.Editor
         }
 
         private static GalleryCell Measure(TextLayoutEngine engine, TextLayoutResult result,
-            in TextEntry entry, HappyTextStyle style, FontStack fonts, in GalleryOptions options)
+            in TextEntry entry, OneTextStyle style, FontStack fonts, in GalleryOptions options)
         {
             var cell = new GalleryCell
             {
@@ -142,13 +142,13 @@ namespace HappyText.Editor
             return missing;
         }
 
-        private static float FontSizeFor(HappyTextStyle style, in GalleryOptions options) =>
-            style != null && style.Sets(HappyTextStyle.Fields.Size) && style.FontSize > 0f
+        private static float FontSizeFor(OneTextStyle style, in GalleryOptions options) =>
+            style != null && style.Sets(OneTextStyle.Fields.Size) && style.FontSize > 0f
                 ? style.FontSize
                 : options.FontSize;
 
-        private static float LineSpacingFor(HappyTextStyle style, in GalleryOptions options) =>
-            style != null && style.Sets(HappyTextStyle.Fields.LineSpacing) && style.LineSpacing > 0f
+        private static float LineSpacingFor(OneTextStyle style, in GalleryOptions options) =>
+            style != null && style.Sets(OneTextStyle.Fields.LineSpacing) && style.LineSpacing > 0f
                 ? style.LineSpacing
                 : Mathf.Max(0.01f, options.LineSpacing);
 
@@ -157,16 +157,16 @@ namespace HappyText.Editor
         /// top of the project fallbacks, so a cell that renders here renders in
         /// the game for the same reason.
         /// </summary>
-        private static FontStack StackFor(HappyTextStyle style, FontStack projectStack,
-            Dictionary<HappyTextStyle, FontStack> cache)
+        private static FontStack StackFor(OneTextStyle style, FontStack projectStack,
+            Dictionary<OneTextStyle, FontStack> cache)
         {
-            if (style == null || !style.Sets(HappyTextStyle.Fields.Font) || style.Font == null)
+            if (style == null || !style.Sets(OneTextStyle.Fields.Font) || style.Font == null)
                 return projectStack;
             if (cache.TryGetValue(style, out var cached)) return cached;
 
             var stack = new FontStack();
             stack.Add(style.Font.Font, style.Font.Language);
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             if (settings != null)
                 foreach (var fallback in settings.FallbackFonts)
                     if (fallback != null) stack.Add(fallback.Font, fallback.Language);

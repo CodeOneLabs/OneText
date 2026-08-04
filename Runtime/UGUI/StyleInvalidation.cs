@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// Rebuilds labels when a style asset they reference changes.
@@ -27,7 +27,7 @@ namespace HappyText.UGUI
         public interface IStyleUser
         {
             /// <summary>True if this user's appearance depends on that style.</summary>
-            bool UsesStyle(HappyTextStyle style);
+            bool UsesStyle(OneTextStyle style);
 
             /// <summary>Called when it changed.</summary>
             void OnStyleChanged();
@@ -55,10 +55,10 @@ namespace HappyText.UGUI
         {
             if (s_subscribed) return;
             s_subscribed = true;
-            HappyTextStyle.Changed += OnChanged;
+            OneTextStyle.Changed += OnChanged;
         }
 
-        private static void OnChanged(HappyTextStyle style)
+        private static void OnChanged(OneTextStyle style)
         {
             for (int i = s_users.Count - 1; i >= 0; i--)
             {

@@ -1,16 +1,16 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>M5: hit-testing, caret movement, link markup and the input field.</summary>
     public class InteractionTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         private static FontData LoadFont(string packagePath) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(packagePath)));
@@ -219,7 +219,7 @@ namespace HappyText.Tests
 
         // ------------------------------------------------------------ input field
 
-        private static HappyTextInputField CreateField(out HappyTextLabel label)
+        private static OneTextInputField CreateField(out OneTextLabel label)
         {
             var canvasGo = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             var root = new GameObject("Field", typeof(RectTransform), typeof(CanvasRenderer));
@@ -234,12 +234,12 @@ namespace HappyText.Tests
             textRect.offsetMin = Vector2.zero;
             textRect.offsetMax = Vector2.zero;
 
-            label = textGo.AddComponent<HappyTextLabel>();
+            label = textGo.AddComponent<OneTextLabel>();
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
             label.FontSize = 24f;
             label.Wrap = TextWrap.NoWrap;
 
-            var field = root.AddComponent<HappyTextInputField>();
+            var field = root.AddComponent<OneTextInputField>();
             var serialized = new UnityEditor.SerializedObject(field);
             serialized.FindProperty("_textComponent").objectReferenceValue = label;
             serialized.ApplyModifiedPropertiesWithoutUndo();

@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M12: text editing that survives an input method.
@@ -20,7 +20,7 @@ namespace HappyText.Tests
     /// </summary>
     public class EditingTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         // "안녕" typed, then "하" being composed: ᄒ, 하, 한 — the states a Hangul
         // IME actually walks through as three keys are pressed.
@@ -358,7 +358,7 @@ namespace HappyText.Tests
         [TearDown]
         public void UnregisterFakeIme() => ImeInput.Unregister();
 
-        private static HappyTextInputField CreateField(out HappyTextLabel label)
+        private static OneTextInputField CreateField(out OneTextLabel label)
         {
             var canvasGo = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             var root = new GameObject("Field", typeof(RectTransform), typeof(CanvasRenderer));
@@ -373,19 +373,19 @@ namespace HappyText.Tests
             textRect.offsetMin = Vector2.zero;
             textRect.offsetMax = Vector2.zero;
 
-            label = textGo.AddComponent<HappyTextLabel>();
+            label = textGo.AddComponent<OneTextLabel>();
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
             label.FontSize = 24f;
             label.Wrap = TextWrap.NoWrap;
 
-            var field = root.AddComponent<HappyTextInputField>();
+            var field = root.AddComponent<OneTextInputField>();
             var serialized = new UnityEditor.SerializedObject(field);
             serialized.FindProperty("_textComponent").objectReferenceValue = label;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return field;
         }
 
-        private static void Destroy(HappyTextInputField field) =>
+        private static void Destroy(OneTextInputField field) =>
             Object.DestroyImmediate(field.transform.parent.gameObject);
 
         private static Event Key(KeyCode code, char character = '\0') =>

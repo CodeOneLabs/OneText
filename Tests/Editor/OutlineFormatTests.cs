@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// The PostScript/CFF outline path, and the shapes that break rasterizers.
@@ -16,8 +16,8 @@ namespace HappyText.Tests
     /// </summary>
     public class OutlineFormatTests
     {
-        private const string CffFontPath = "Packages/com.happytext.core/Tests/Fonts/CffShapes.otf";
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string CffFontPath = "Packages/com.onetext.core/Tests/Fonts/CffShapes.otf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         private static FontData LoadFont(string packagePath) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(packagePath)));

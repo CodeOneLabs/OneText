@@ -3,7 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Diagnoses the cluster pipeline in isolation: prints how a run splits
@@ -12,12 +12,12 @@ namespace HappyText.Editor
     /// </summary>
     public static class ClusterDebug
     {
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         public static void Run()
         {
             string outDir = System.Environment.GetCommandLineArgs() is var args &&
-                System.Array.IndexOf(args, "-happyOut") is var i && i >= 0 && i + 1 < args.Length
+                System.Array.IndexOf(args, "-oneOut") is var i && i >= 0 && i + 1 < args.Length
                 ? args[i + 1] : Path.GetTempPath();
 
             using var font = FontData.Load(File.ReadAllBytes(Path.GetFullPath(ArabicFont)));
@@ -95,7 +95,7 @@ namespace HappyText.Editor
 
             var go = new GameObject("Solo", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(canvasGo.transform, false);
-            var label = go.AddComponent<UGUI.HappyTextLabel>();
+            var label = go.AddComponent<UGUI.OneTextLabel>();
             label.rectTransform.sizeDelta = new Vector2(600f, 260f);
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(ArabicFont)));
             label.Text = "يظهر";

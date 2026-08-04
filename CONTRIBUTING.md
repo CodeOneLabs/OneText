@@ -1,10 +1,10 @@
-# Contributing to HappyText
+# Contributing to OneText
 
 Thanks for your interest! A few ground rules keep this project healthy.
 
 ## Clean-room policy
 
-HappyText is developed **from public specifications and permissively-licensed
+OneText is developed **from public specifications and permissively-licensed
 open-source references only**:
 
 - Unicode Standard Annexes (UAX #9, #14, #29) and the Unicode Character Database
@@ -47,6 +47,6 @@ secrets; a free personal license is enough. See the
 
 ## Code style
 
-- C# with Unity conventions; `HappyText` root namespace.
+- C# with Unity conventions; `OneText` root namespace.
 - Core (`Runtime/Core`) must not reference uGUI or any UI framework.
 - No per-frame allocations in the text pipeline; pool everything.

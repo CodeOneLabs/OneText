@@ -1,11 +1,11 @@
 using System;
 using System.IO;
-using HappyText.UGUI;
-using HappyText.Unicode;
+using OneText.UGUI;
+using OneText.Unicode;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for the three M10 rules that landed after the
@@ -20,12 +20,12 @@ namespace HappyText.Editor
     /// invisible without the margin it is measured against.
     ///
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M10ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M10ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M10ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string LoclFont = "Packages/com.happytext.core/Tests/Fonts/LoclRegional.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LoclFont = "Packages/com.onetext.core/Tests/Fonts/LoclRegional.ttf";
 
         // Not vendored and not required: a system CJK face, because the rules
         // in this file are about full-width marks and no font in the test data
@@ -38,19 +38,19 @@ namespace HappyText.Editor
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
 
             if (File.Exists(SystemCjkFont))
             {
-                RenderLineEdge(Path.Combine(outDir, "happytext-m10-line-edge.png"));
-                RenderEmergencyBreak(Path.Combine(outDir, "happytext-m10-emergency-break.png"));
+                RenderLineEdge(Path.Combine(outDir, "onetext-m10-line-edge.png"));
+                RenderEmergencyBreak(Path.Combine(outDir, "onetext-m10-emergency-break.png"));
             }
             else
             {
                 Debug.LogWarning($"No CJK face at {SystemCjkFont}; skipped two panels.");
             }
-            RenderLocl(Path.Combine(outDir, "happytext-m10-locl.png"));
+            RenderLocl(Path.Combine(outDir, "onetext-m10-locl.png"));
             Debug.Log($"M10 proof written to {outDir}");
         }
 
@@ -257,11 +257,11 @@ namespace HappyText.Editor
             label.color = new Color(0.62f, 0.68f, 0.78f, 1f);
         }
 
-        private static HappyTextLabel Label(Scene scene, string fontPath, string text, float size,
+        private static OneTextLabel Label(Scene scene, string fontPath, string text, float size,
             Rect rect)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
             Place(scene, go, rect);
 
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(fontPath)));

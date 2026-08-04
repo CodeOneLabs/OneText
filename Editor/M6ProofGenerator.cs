@@ -1,22 +1,22 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M6: how the atlas packs, what a compaction
     /// does to the packing, and — the part that matters — that text rendered
     /// after a compaction is pixel-identical to text rendered before it.
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M6ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M6ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M6ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         // Not vendored and not required: a system CJK font, used only to
         // measure how many CJK tiles a budget really holds on this machine.
@@ -29,7 +29,7 @@ namespace HappyText.Editor
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
             Shader.SetGlobalFloat("unity_GUIZTestMode",
                 (float)UnityEngine.Rendering.CompareFunction.Always);
@@ -63,8 +63,8 @@ namespace HappyText.Editor
 
             var before = fragmented.GetStats();
             var after = compacted.GetStats();
-            Dump(fragmented, Path.Combine(outDir, "happytext-m6-packing-before.png"));
-            Dump(compacted, Path.Combine(outDir, "happytext-m6-packing-after.png"));
+            Dump(fragmented, Path.Combine(outDir, "onetext-m6-packing-before.png"));
+            Dump(compacted, Path.Combine(outDir, "onetext-m6-packing-after.png"));
 
             // How much more fits before the atlas has to start evicting again:
             // occupancy alone cannot show this, because a repack moves tiles
@@ -143,7 +143,7 @@ namespace HappyText.Editor
             AtlasFlushScheduler.FlushNow();
             cam.Render();
             var first = Capture(rt, W, H);
-            File.WriteAllBytes(Path.Combine(outDir, "happytext-m6-text-before.png"), first.EncodeToPNG());
+            File.WriteAllBytes(Path.Combine(outDir, "onetext-m6-text-before.png"), first.EncodeToPNG());
 
             // Fill the shared atlas until it evicts and compacts underneath the
             // labels, exactly as a busy scene would.
@@ -168,7 +168,7 @@ namespace HappyText.Editor
             AtlasFlushScheduler.FlushNow();
             cam.Render();
             var second = Capture(rt, W, H);
-            File.WriteAllBytes(Path.Combine(outDir, "happytext-m6-text-after.png"), second.EncodeToPNG());
+            File.WriteAllBytes(Path.Combine(outDir, "onetext-m6-text-after.png"), second.EncodeToPNG());
 
             var stats = atlas.GetStats();
             int differing = 0, maxDelta = 0;
@@ -246,12 +246,12 @@ namespace HappyText.Editor
             return tex;
         }
 
-        private static HappyTextLabel Label(Transform parent, string fontPath, string text,
+        private static OneTextLabel Label(Transform parent, string fontPath, string text,
             float size, float yOffset)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(parent, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 0.5f);
             rectTransform.anchorMax = new Vector2(1f, 0.5f);

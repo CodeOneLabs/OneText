@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using HappyText.Native;
+using OneText.Native;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// OpenType shaping via HarfBuzz: turns a string plus a font into

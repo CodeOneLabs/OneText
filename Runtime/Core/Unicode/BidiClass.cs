@@ -1,4 +1,4 @@
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>Bidi_Class property values (UAX #9, Table 4).</summary>
     public enum BidiClass : byte

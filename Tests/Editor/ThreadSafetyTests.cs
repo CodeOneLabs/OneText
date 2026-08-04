@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// Shaping and measuring the same font from several threads at once.
@@ -22,9 +22,9 @@ namespace HappyText.Tests
     /// </summary>
     public class ThreadSafetyTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
-        private const string VariableFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansVariable.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string VariableFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansVariable.ttf";
 
         private static FontData LoadFont(string packagePath) =>
             FontData.Load(File.ReadAllBytes(Path.GetFullPath(packagePath)));
@@ -84,7 +84,7 @@ namespace HappyText.Tests
                     {
                         failures.Enqueue(e);
                     }
-                }) { IsBackground = true, Name = $"HappyText test worker {t}" };
+                }) { IsBackground = true, Name = $"OneText test worker {t}" };
                 workers[t].Start();
             }
 

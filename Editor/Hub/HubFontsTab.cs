@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Every font in the project, what it costs, and the one field that cannot
@@ -19,13 +19,13 @@ namespace HappyText.Editor
         private static readonly string[] LanguageSuggestions =
             { "", "ja", "zh-Hans", "zh-Hant", "ko", "th", "ar", "hi" };
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Fonts",
+            OneTextHub.Header("Fonts",
                 "Fonts the project has imported. The chain a label gets by default is the project " +
-                "font followed by its fallbacks, set in Project Settings > HappyText.");
+                "font followed by its fallbacks, set in Project Settings > OneText.");
 
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField("Project default",
@@ -33,23 +33,23 @@ namespace HappyText.Editor
                     : settings.DefaultFont == null ? "none"
                     : settings.DefaultFont.FamilyName);
                 if (GUILayout.Button("Project Settings", GUILayout.Width(130f)))
-                    SettingsService.OpenProjectSettings("Project/HappyText");
+                    SettingsService.OpenProjectSettings("Project/OneText");
             }
 
             EditorGUILayout.Space();
-            var fonts = HappyTextHub.AllFonts();
+            var fonts = OneTextHub.AllFonts();
             if (fonts.Count == 0)
             {
                 EditorGUILayout.HelpBox(
                     "No font assets yet. Right-click a .ttf or .otf in the Project window and choose " +
-                    "HappyText > Create Font Asset.", MessageType.Info);
+                    "OneText > Create Font Asset.", MessageType.Info);
                 return;
             }
 
             foreach (var font in fonts) DrawFont(font);
         }
 
-        private static void DrawFont(HappyFontAsset font)
+        private static void DrawFont(OneFontAsset font)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -86,7 +86,7 @@ namespace HappyText.Editor
             }
         }
 
-        private static void ShowLanguageMenu(HappyFontAsset font)
+        private static void ShowLanguageMenu(OneFontAsset font)
         {
             var menu = new GenericMenu();
             foreach (string suggestion in LanguageSuggestions)
@@ -112,9 +112,9 @@ namespace HappyText.Editor
     {
         private string _sample = "The quick brown fox 다람쥐 헌 쳇바퀴 1234";
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Styles",
+            OneTextHub.Header("Styles",
                 "Named styles a label or a <style> tag can refer to. A style that sets a font " +
                 "swaps the typeface everywhere it is used, which is how a localised build changes " +
                 "type without touching a prefab.");
@@ -122,11 +122,11 @@ namespace HappyText.Editor
             _sample = EditorGUILayout.TextField("Sample", _sample);
             EditorGUILayout.Space();
 
-            var styles = HappyTextHub.AllStyles();
+            var styles = OneTextHub.AllStyles();
             if (styles.Count == 0)
             {
                 EditorGUILayout.HelpBox(
-                    "No styles yet. Assets > Create > HappyText > Style.", MessageType.Info);
+                    "No styles yet. Assets > Create > OneText > Style.", MessageType.Info);
                 return;
             }
 
@@ -140,22 +140,22 @@ namespace HappyText.Editor
                         if (GUILayout.Button("Select", GUILayout.Width(60f)))
                             Selection.activeObject = style;
                         if (GUILayout.Button("Preview in gallery", GUILayout.Width(130f)))
-                            HappyTextHub.Open(HappyTextHub.Tab.Gallery);
+                            OneTextHub.Open(OneTextHub.Tab.Gallery);
                     }
                     EditorGUILayout.LabelField(Describe(style), EditorStyles.miniLabel);
                 }
             }
         }
 
-        private static string Describe(HappyTextStyle style)
+        private static string Describe(OneTextStyle style)
         {
             var parts = new List<string>();
-            if (style.Sets(HappyTextStyle.Fields.Font) && style.Font != null)
+            if (style.Sets(OneTextStyle.Fields.Font) && style.Font != null)
                 parts.Add(style.Font.FamilyName);
-            if (style.Sets(HappyTextStyle.Fields.Size)) parts.Add($"{style.FontSize:0.#} px");
-            if (style.Sets(HappyTextStyle.Fields.Weight) && style.Bold) parts.Add("bold");
-            if (style.Sets(HappyTextStyle.Fields.Slant) && style.Italic) parts.Add("italic");
-            if (style.Sets(HappyTextStyle.Fields.LineSpacing)) parts.Add($"line {style.LineSpacing:0.##}");
+            if (style.Sets(OneTextStyle.Fields.Size)) parts.Add($"{style.FontSize:0.#} px");
+            if (style.Sets(OneTextStyle.Fields.Weight) && style.Bold) parts.Add("bold");
+            if (style.Sets(OneTextStyle.Fields.Slant) && style.Italic) parts.Add("italic");
+            if (style.Sets(OneTextStyle.Fields.LineSpacing)) parts.Add($"line {style.LineSpacing:0.##}");
             if (style.Extends != null) parts.Add($"extends {style.Extends.name}");
             return parts.Count == 0 ? "sets nothing" : string.Join("   ", parts);
         }

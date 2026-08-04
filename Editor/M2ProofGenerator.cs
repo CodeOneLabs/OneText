@@ -1,22 +1,22 @@
 using System;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M2: dumps the SDF glyph atlas and an
-    /// actual camera render of HappyTextLabel to PNG files.
+    /// actual camera render of OneTextLabel to PNG files.
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M2ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M2ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M2ProofGenerator
     {
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         /// <summary>
         /// Rendering a canvas by hand skips the code that normally sets this
@@ -28,12 +28,12 @@ namespace HappyText.Editor
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
             PrepareCanvasRendering();
 
-            DumpAtlas(Path.Combine(outDir, "happytext-m2-atlas.png"));
-            RenderLabels(Path.Combine(outDir, "happytext-m2-render.png"));
+            DumpAtlas(Path.Combine(outDir, "onetext-m2-atlas.png"));
+            RenderLabels(Path.Combine(outDir, "onetext-m2-render.png"));
             Debug.Log($"M2 proof written to {outDir}");
         }
 
@@ -48,7 +48,7 @@ namespace HappyText.Editor
             shaper.Shape(font, "السلام عليكم مرحبا بالعالم", glyphs);
             foreach (var g in glyphs) atlas.GetOrAdd(font, g.GlyphId);
             glyphs.Clear();
-            shaper.Shape(latin, "Hello HappyText! AVWA quick brown fox 0123", glyphs);
+            shaper.Shape(latin, "Hello OneText! AVWA quick brown fox 0123", glyphs);
             foreach (var g in glyphs) atlas.GetOrAdd(latin, g.GlyphId);
             atlas.Flush();
 
@@ -81,7 +81,7 @@ namespace HappyText.Editor
             canvas.planeDistance = 5f;
 
             CreateLabel(canvasGo.transform, ArabicFont, "السلام عليكم ورحمة الله", 92f, 120f);
-            CreateLabel(canvasGo.transform, LatinFont, "Hello, HappyText! — SDF m2", 76f, -110f);
+            CreateLabel(canvasGo.transform, LatinFont, "Hello, OneText! — SDF m2", 76f, -110f);
 
             // Plain white quad: if this is missing from the output, the
             // canvas/camera path itself failed, not the SDF shader.
@@ -110,11 +110,11 @@ namespace HappyText.Editor
             UnityEngine.Object.DestroyImmediate(camGo);
         }
 
-        private static HappyTextLabel CreateLabel(Transform parent, string fontPath, string text, float size, float yOffset)
+        private static OneTextLabel CreateLabel(Transform parent, string fontPath, string text, float size, float yOffset)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
             go.transform.SetParent(parent, false);
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
             var rectTransform = label.rectTransform;
             rectTransform.anchorMin = new Vector2(0f, 0.5f);
             rectTransform.anchorMax = new Vector2(1f, 0.5f);
@@ -131,7 +131,7 @@ namespace HappyText.Editor
         public static void M3Proof()
         {
             PrepareCanvasRendering();
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             const int W = 1500, H = 560;
 
             var camGo = new GameObject("BidiCamera");
@@ -154,7 +154,7 @@ namespace HappyText.Editor
 
             Canvas.ForceUpdateCanvases();
             cam.Render();
-            Save(rt, Path.Combine(outDir, "happytext-m3-bidi.png"), W, H);
+            Save(rt, Path.Combine(outDir, "onetext-m3-bidi.png"), W, H);
 
             cam.targetTexture = null;
             UnityEngine.Object.DestroyImmediate(rt);
@@ -167,7 +167,7 @@ namespace HappyText.Editor
         public static void SeamProof()
         {
             PrepareCanvasRendering();
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             const int W = 1500, H = 560;
 
             var camGo = new GameObject("SeamCamera");
@@ -187,7 +187,7 @@ namespace HappyText.Editor
 
             Canvas.ForceUpdateCanvases();
             cam.Render();
-            Save(rt, Path.Combine(outDir, "happytext-m3-seam.png"), W, H);
+            Save(rt, Path.Combine(outDir, "onetext-m3-seam.png"), W, H);
 
             cam.targetTexture = null;
             UnityEngine.Object.DestroyImmediate(rt);
@@ -204,7 +204,7 @@ namespace HappyText.Editor
         public static void Diagnose()
         {
             PrepareCanvasRendering();
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             const int W = 1400, H = 520;
 
             var camGo = new GameObject("DiagCamera");
@@ -219,7 +219,7 @@ namespace HappyText.Editor
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.worldCamera = cam;
 
-            var label = CreateLabel(canvasGo.transform, LatinFont, "HappyText DIAG", 96f, 0f);
+            var label = CreateLabel(canvasGo.transform, LatinFont, "OneText DIAG", 96f, 0f);
             Canvas.ForceUpdateCanvases();
 
             var vh = new VertexHelper();

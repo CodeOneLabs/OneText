@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
-using HappyText.Unicode;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>Everything knowable about one glyph on screen.</summary>
     public struct GlyphReport
@@ -218,11 +218,11 @@ namespace HappyText.Editor
             return "(font loaded from bytes)";
         }
 
-        private static IEnumerable<HappyFontAsset> AllFontAssets()
+        private static IEnumerable<OneFontAsset> AllFontAssets()
         {
-            foreach (string guid in UnityEditor.AssetDatabase.FindAssets($"t:{nameof(HappyFontAsset)}"))
+            foreach (string guid in UnityEditor.AssetDatabase.FindAssets($"t:{nameof(OneFontAsset)}"))
             {
-                yield return UnityEditor.AssetDatabase.LoadAssetAtPath<HappyFontAsset>(
+                yield return UnityEditor.AssetDatabase.LoadAssetAtPath<OneFontAsset>(
                     UnityEditor.AssetDatabase.GUIDToAssetPath(guid));
             }
         }

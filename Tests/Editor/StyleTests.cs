@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M8: named styles.
@@ -19,13 +19,13 @@ namespace HappyText.Tests
     /// </summary>
     public class StyleTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
 
         private readonly List<Object> _created = new List<Object>();
 
-        private HappyTextStyle NewStyle(string name)
+        private OneTextStyle NewStyle(string name)
         {
-            var style = ScriptableObject.CreateInstance<HappyTextStyle>();
+            var style = ScriptableObject.CreateInstance<OneTextStyle>();
             style.name = name;
             _created.Add(style);
             return style;
@@ -45,16 +45,16 @@ namespace HappyText.Tests
         public void AStyleOnlySetsWhatItOverrides()
         {
             var style = NewStyle("title");
-            Assert.IsFalse(style.Sets(HappyTextStyle.Fields.Color),
+            Assert.IsFalse(style.Sets(OneTextStyle.Fields.Color),
                 "a fresh style must have no opinion about anything");
 
             style.SetColor(Color.red);
-            Assert.IsTrue(style.Sets(HappyTextStyle.Fields.Color));
-            Assert.IsFalse(style.Sets(HappyTextStyle.Fields.Size),
+            Assert.IsTrue(style.Sets(OneTextStyle.Fields.Color));
+            Assert.IsFalse(style.Sets(OneTextStyle.Fields.Size),
                 "setting a colour must not accidentally claim a size");
 
-            style.ClearOverride(HappyTextStyle.Fields.Color);
-            Assert.IsFalse(style.Sets(HappyTextStyle.Fields.Color));
+            style.ClearOverride(OneTextStyle.Fields.Color);
+            Assert.IsFalse(style.Sets(OneTextStyle.Fields.Color));
         }
 
         [Test]
@@ -65,14 +65,14 @@ namespace HappyText.Tests
             basis.SetFontSize(20f);
 
             var derived = NewStyle("heading");
-            var extends = typeof(HappyTextStyle).GetField("_extends",
+            var extends = typeof(OneTextStyle).GetField("_extends",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             extends.SetValue(derived, basis);
             derived.SetFontSize(40f);
 
             Assert.AreEqual(40f, derived.FontSize, 0.001f, "the override wins");
             Assert.AreEqual(Color.blue, derived.Color, "the unset field is inherited");
-            Assert.IsTrue(derived.Sets(HappyTextStyle.Fields.Color),
+            Assert.IsTrue(derived.Sets(OneTextStyle.Fields.Color),
                 "a field the base sets counts as set");
         }
 
@@ -180,7 +180,7 @@ namespace HappyText.Tests
         {
             var basis = NewStyle("body");
             var derived = NewStyle("heading");
-            typeof(HappyTextStyle)
+            typeof(OneTextStyle)
                 .GetField("_extends", System.Reflection.BindingFlags.NonPublic |
                                       System.Reflection.BindingFlags.Instance)
                 .SetValue(derived, basis);
@@ -206,11 +206,11 @@ namespace HappyText.Tests
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             _created.Add(canvas);
             var labelObject = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             _created.Add(labelObject);
             labelObject.transform.SetParent(canvas.transform, false);
 
-            var label = labelObject.GetComponent<HappyTextLabel>();
+            var label = labelObject.GetComponent<OneTextLabel>();
             label.rectTransform.sizeDelta = new Vector2(600f, 200f);
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(LatinFontPath)));
             label.Text = "Hamburgefonstiv";
@@ -234,12 +234,12 @@ namespace HappyText.Tests
 
         private sealed class Probe : StyleInvalidation.IStyleUser
         {
-            private readonly HappyTextStyle _style;
+            private readonly OneTextStyle _style;
             public int Notifications;
 
-            public Probe(HappyTextStyle style) => _style = style;
+            public Probe(OneTextStyle style) => _style = style;
 
-            public bool UsesStyle(HappyTextStyle style) =>
+            public bool UsesStyle(OneTextStyle style) =>
                 style != null && (style == _style || _style.Extends == style);
 
             public void OnStyleChanged() => Notifications++;

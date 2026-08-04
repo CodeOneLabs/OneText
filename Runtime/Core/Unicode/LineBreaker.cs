@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Full UAX #14 line breaking: computes where a line is allowed to break

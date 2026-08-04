@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Batch-mode visual proof for M11 — the Hub.
@@ -18,12 +18,12 @@ namespace HappyText.Editor
     /// number and every red box on these images was computed, not authored.
     ///
     /// Run: Unity -batchmode -quit -projectPath &lt;dev&gt; -executeMethod
-    ///      HappyText.Editor.M11ProofGenerator.Generate -happyOut &lt;dir&gt;
+    ///      OneText.Editor.M11ProofGenerator.Generate -oneOut &lt;dir&gt;
     /// </summary>
     public static class M11ProofGenerator
     {
-        private const string LatinFont = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFont = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFont = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFont = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         // Not vendored and not required, as in M10: a system CJK face, for the
         // rows whose point is a script the test fonts do not cover.
@@ -33,12 +33,12 @@ namespace HappyText.Editor
 
         public static void Generate()
         {
-            string outDir = GetArg("-happyOut") ?? Path.GetTempPath();
+            string outDir = GetArg("-oneOut") ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
 
-            RenderGallery(Path.Combine(outDir, "happytext-m11-gallery.png"));
-            RenderDoctor(Path.Combine(outDir, "happytext-m11-doctor.png"));
-            RenderAtlas(Path.Combine(outDir, "happytext-m11-atlas.png"));
+            RenderGallery(Path.Combine(outDir, "onetext-m11-gallery.png"));
+            RenderDoctor(Path.Combine(outDir, "onetext-m11-doctor.png"));
+            RenderAtlas(Path.Combine(outDir, "onetext-m11-atlas.png"));
 
             Debug.Log($"M11 proof written to {outDir}");
         }
@@ -104,7 +104,7 @@ namespace HappyText.Editor
         /// </summary>
         private static void RenderDoctor(string path)
         {
-            string folder = Path.Combine(Path.GetTempPath(), "HappyTextM11Proof");
+            string folder = Path.Combine(Path.GetTempPath(), "OneTextM11Proof");
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "ui.csv"),
                 "key,en,ko,th\n" +
@@ -385,11 +385,11 @@ namespace HappyText.Editor
             label.color = new Color(0.62f, 0.68f, 0.78f, 1f);
         }
 
-        private static HappyTextLabel Label(Scene scene, string fontPath, string text, float size,
+        private static OneTextLabel Label(Scene scene, string fontPath, string text, float size,
             Rect rect)
         {
             var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer));
-            var label = go.AddComponent<HappyTextLabel>();
+            var label = go.AddComponent<OneTextLabel>();
             Place(scene, go, rect);
 
             // System faces behind the panel font, so a finding that quotes the

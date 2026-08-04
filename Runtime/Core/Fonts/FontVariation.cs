@@ -1,4 +1,4 @@
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// One OpenType variation axis setting, e.g. <c>("wght", 700)</c>.

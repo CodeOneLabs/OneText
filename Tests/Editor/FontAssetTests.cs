@@ -2,18 +2,18 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>The font asset: storage, sharing and variable-font instances.</summary>
     public class FontAssetTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string VariableFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansVariable.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string VariableFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansVariable.ttf";
 
-        private static HappyFontAsset CreateAsset(string packagePath)
+        private static OneFontAsset CreateAsset(string packagePath)
         {
             var bytes = File.ReadAllBytes(Path.GetFullPath(packagePath));
-            var asset = ScriptableObject.CreateInstance<HappyFontAsset>();
+            var asset = ScriptableObject.CreateInstance<OneFontAsset>();
             asset.Initialize(bytes, "Test Family", packagePath);
             return asset;
         }

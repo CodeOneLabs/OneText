@@ -4,7 +4,7 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>One tile to rasterize: positioned contours at a chosen density.</summary>
     public struct RasterizeRequest
@@ -152,7 +152,20 @@ namespace HappyText
                 Cull = Cull,
                 Output = s_output,
             };
+            long jobStart = AtlasDiagnostics.Now;
+            // Scheduled, not Run(), even for the two or three tiles a single
+            // label contributes. Running small batches inline was tried and
+            // measured twice as slow on the workload it was aimed at — a scene
+            // retexting fifty labels a frame with unseen glyphs went from 11.1
+            // to 23.0 ms a frame, and five labels a frame from 1.0 to 2.3.
+            //
+            // The mistake was reading JobWaitTicks as scheduling overhead. It
+            // is not: Complete() waits for the distance fields themselves, so
+            // nearly all of that time is the work, spread across cores. Taking
+            // the scheduler away does not remove a cost, it removes the
+            // parallelism that was paying for it.
             job.Schedule(totalTexels, 128).Complete();
+            AtlasDiagnostics.Add(ref AtlasDiagnostics.JobWaitTicks, jobStart);
 
             // One copy for the whole batch into one reused buffer; the results
             // index into it rather than owning an array each.

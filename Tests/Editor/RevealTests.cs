@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.UGUI;
+using OneText.UGUI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace HappyText.Tests
+namespace OneText.Tests
 {
     /// <summary>
     /// M8: the cluster mapping, the reveal built on it, and the quad hook.
@@ -20,8 +20,8 @@ namespace HappyText.Tests
     /// </summary>
     public class RevealTests
     {
-        private const string LatinFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSans.ttf";
-        private const string ArabicFontPath = "Packages/com.happytext.core/Tests/Fonts/NotoSansArabic.ttf";
+        private const string LatinFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSans.ttf";
+        private const string ArabicFontPath = "Packages/com.onetext.core/Tests/Fonts/NotoSansArabic.ttf";
 
         private readonly List<Object> _created = new List<Object>();
 
@@ -112,16 +112,16 @@ namespace HappyText.Tests
 
         // ---------------------------------------------------------- the reveal
 
-        private HappyTextLabel NewLabel(string fontPath, string text, float size = 32f)
+        private OneTextLabel NewLabel(string fontPath, string text, float size = 32f)
         {
             var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
             _created.Add(canvas);
             var go = new GameObject("Label",
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(HappyTextLabel));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(OneTextLabel));
             _created.Add(go);
             go.transform.SetParent(canvas.transform, false);
 
-            var label = go.GetComponent<HappyTextLabel>();
+            var label = go.GetComponent<OneTextLabel>();
             label.rectTransform.sizeDelta = new Vector2(800f, 200f);
             label.SetFont(File.ReadAllBytes(Path.GetFullPath(fontPath)));
             label.Text = text;
@@ -138,7 +138,7 @@ namespace HappyText.Tests
         /// the reveal entirely, because the test would be checking its own
         /// arithmetic rather than the label's.
         /// </summary>
-        private static int DrawnQuads(HappyTextLabel label)
+        private static int DrawnQuads(OneTextLabel label)
         {
             label.SetAllDirty();
             label.Rebuild(CanvasUpdate.PreRender);

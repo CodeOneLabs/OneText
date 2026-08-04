@@ -1,26 +1,26 @@
 using System.Collections.Generic;
 using System.IO;
-using HappyText.Benchmarks;
+using OneText.Benchmarks;
 using LightSide;
 using UnityEngine;
 using UnityEditor;
 using UnityEngine.Experimental.Rendering;
 
 /// <summary>
-/// UniText under the same benchmark scenarios as HappyText and TextMeshPro.
+/// UniText under the same benchmark scenarios as OneText and TextMeshPro.
 ///
 /// Written against the package's public signatures and its Getting Started
 /// guide — its implementation is deliberately not read. What it does is what
 /// the measurement is for.
 ///
-/// Font assets are created at the same sampling size and spread HappyText
+/// Font assets are created at the same sampling size and spread OneText
 /// rasterizes at, so the comparison is of the machinery rather than of how
 /// much each system chose to render.
 /// </summary>
 public sealed class UniTextSubject : ITextSubject, IPrewarmable
 {
     private const int SamplingPointSize = 32;
-    private const float SpreadStrength = 4f / SamplingPointSize; // 4 px, as HappyText uses
+    private const float SpreadStrength = 4f / SamplingPointSize; // 4 px, as OneText uses
 
     private readonly int _atlasSize;
     private readonly bool _prewarm;

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Bridges the BiDi algorithm to the shaping pipeline: turns a UTF-16

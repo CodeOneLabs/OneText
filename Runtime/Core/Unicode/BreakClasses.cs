@@ -1,4 +1,4 @@
-namespace HappyText.Unicode
+namespace OneText.Unicode
 {
     /// <summary>
     /// Line_Break property values (UAX #14, Table 1), as resolved by rule LB1 —
@@ -24,6 +24,13 @@ namespace HappyText.Unicode
         Other, CR, LF, Newline, Extend, ZWJ, RegionalIndicator, Format, Katakana,
         HebrewLetter, ALetter, SingleQuote, DoubleQuote, MidNumLet, MidLetter,
         MidNum, Numeric, ExtendNumLet, WSegSpace,
+    }
+
+    /// <summary>Sentence_Break property values (UAX #29, Table 4).</summary>
+    public enum SentenceBreakClass : byte
+    {
+        Other, CR, LF, Extend, Sep, Format, Sp, Lower, Upper, OLetter, Numeric,
+        ATerm, SContinue, STerm, Close,
     }
 
     /// <summary>Indic_Conjunct_Break property values, used by GB9c.</summary>

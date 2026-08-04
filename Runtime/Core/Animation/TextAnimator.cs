@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Applies effect spans to a label's tiles, as an
@@ -25,16 +25,116 @@ namespace HappyText
         /// <summary>Seconds each cluster was revealed at; -1 for not yet.</summary>
         private float[] _revealedAt = System.Array.Empty<float>();
 
+        /// <summary>
+        /// The latest stamp any cluster carries, and whether any cluster is
+        /// still waiting for one. Both are the reveal's answer to "when can an
+        /// appearance effect be over", and both are recomputed whole by
+        /// <see cref="NoteReveal"/> rather than nudged, because reveal is not
+        /// monotonic: MaxVisibleGraphemes can be set backwards, and a stamp that
+        /// is re-taken later has to push the finish out, not be forgotten.
+        ///
+        /// Kept here, once per reveal, so the per-frame question costs a compare
+        /// rather than a walk over every cluster in the label.
+        /// </summary>
+        private float _latestReveal = float.NegativeInfinity;
+        private bool _revealPending = true;
+
         /// <summary>The effect spans in force. Rebuilt when the text changes.</summary>
         public IReadOnlyList<TextEffectSpan> Spans => _spans;
 
         /// <summary>True if there is anything to animate.</summary>
         public bool IsEmpty => _spans.Count == 0;
 
+        /// <summary>
+        /// The last clock time at which any span can still change a pixel:
+        /// negative infinity when there is nothing left to animate, positive
+        /// infinity while any span never ends.
+        ///
+        /// Span count cannot answer this, and a caller that asks it instead pays
+        /// for the bug it names: spans are only ever dropped by a rebuild, so a
+        /// <c>&lt;pop for=0.3&gt;</c> damage number still holds its span a minute
+        /// later, and anything that ticks while spans exist re-emits that whole
+        /// mesh every frame for the rest of the label's life to write back
+        /// identical vertices.
+        ///
+        /// A span with a <c>for=</c> ends when its ENVELOPE does, not when the
+        /// effect's own <c>speed=</c> would: the envelope's ease-out is itself
+        /// motion, so an effect that settled early still has vertices to write
+        /// while it is being faded away.
+        ///
+        /// A span without one ends only if its effect says it settles — see
+        /// <see cref="ISettlingTextEffect"/>. Ambient effects say nothing and
+        /// are unbounded, which is the whole point: stopping a
+        /// <c>&lt;wave&gt;</c>'s clock freezes it mid-swing.
+        ///
+        /// The maximum wins across spans, so a cluster under both
+        /// <c>&lt;fade&gt;</c> and <c>&lt;wave&gt;</c> follows the one that
+        /// never stops.
+        /// </summary>
+        public float WorkEndsAt
+        {
+            get
+            {
+                float latest = float.NegativeInfinity;
+                for (int i = 0; i < _spans.Count; i++)
+                {
+                    // Null-effect spans are skipped by Modify too; counting one
+                    // as unbounded work would keep a clock running for a tag
+                    // that draws nothing.
+                    if (_spans[i].Effect == null) continue;
+                    float duration = _spans[i].Parameters.Duration;
+                    // Exactly EnvelopeWeight's reading of "no duration". Any
+                    // disagreement here stops the clock under an effect that is
+                    // still being drawn, which is a frozen animation.
+                    float endsAt = float.IsNaN(duration) || duration <= 0f
+                        ? SettlesAt(_spans[i].Effect)
+                        : duration;
+                    if (float.IsPositiveInfinity(endsAt)) return float.PositiveInfinity;
+                    if (endsAt > latest) latest = endsAt;
+                }
+                return latest;
+            }
+        }
+
+        /// <summary>
+        /// When an un-enveloped effect stops changing anything: the last reveal
+        /// stamp plus what the effect declares it needs after one, or positive
+        /// infinity for an effect that never settles.
+        ///
+        /// Measured off the REVEAL, never off the label clock. A typewriter
+        /// still running is unbounded whatever its effects declare — the cluster
+        /// revealed ten seconds from now has its whole appearance still to play,
+        /// and answering with a time computed from the stamps taken so far would
+        /// stop the clock on text that has not arrived yet.
+        ///
+        /// Conservative by construction: <see cref="_latestReveal"/> is the
+        /// label's latest stamp rather than this span's, so a span may be held
+        /// open by a reveal outside it. That costs a few extra frames of ticking
+        /// on a label that was already ticking for the reveal, where the other
+        /// direction — a span released early — is a fade frozen half-drawn.
+        /// </summary>
+        private float SettlesAt(ITextEffect effect)
+        {
+            if (!(effect is ISettlingTextEffect settling)) return float.PositiveInfinity;
+            float settle = settling.SettleSeconds;
+            if (float.IsNaN(settle) || float.IsInfinity(settle)) return float.PositiveInfinity;
+            if (_revealPending) return float.PositiveInfinity;
+            // Negative infinity is "revealed with the clock stopped", which
+            // Modify already draws as finished; adding to it keeps it finished
+            // rather than making an editor preview tick for nothing.
+            return _latestReveal + Mathf.Max(0f, settle);
+        }
+
         public void Clear()
         {
             _spans.Clear();
             for (int i = 0; i < _revealedAt.Length; i++) _revealedAt[i] = -1f;
+            // Un-stamped, so no appearance effect can be called finished until
+            // the next draw says which clusters are showing and when. Claiming
+            // "settled" here would silence the tick between a text change and
+            // the emit that follows it, which is an effect that never plays.
+            _latestReveal = float.NegativeInfinity;
+            _revealPending = true;
         }
 
         public void Add(in TextEffectSpan span) => _spans.Add(span);
@@ -48,7 +148,15 @@ namespace HappyText
         public void UnlatchFrozenStamps()
         {
             for (int i = 0; i < _revealedAt.Length; i++)
-                if (float.IsNegativeInfinity(_revealedAt[i])) _revealedAt[i] = -1f;
+                if (float.IsNegativeInfinity(_revealedAt[i]))
+                {
+                    _revealedAt[i] = -1f;
+                    // A cluster that was being shown finished is now waiting for
+                    // a real stamp, so nothing keyed off the reveal is over. The
+                    // NoteReveal that follows recomputes this; saying it here as
+                    // well is what keeps the two safe to call apart.
+                    _revealPending = true;
+                }
         }
 
         /// <summary>
@@ -82,6 +190,18 @@ namespace HappyText
             // typewriter has to rewind its fades too.
             for (int i = limit; i < clusterCount && i < _revealedAt.Length; i++)
                 _revealedAt[i] = -1f;
+
+            // What an appearance effect's finish is measured from, recomputed
+            // whole because reveal runs backwards as readily as forwards. A
+            // rewound typewriter re-stamps its clusters at a LATER time than the
+            // ones it kept, so a running maximum that was only ever raised would
+            // be right by luck and a running one that was lowered would end a
+            // fade that is still to play.
+            _revealPending = limit < clusterCount;
+            float latest = float.NegativeInfinity;
+            for (int i = 0; i < limit; i++)
+                if (_revealedAt[i] > latest) latest = _revealedAt[i];
+            _latestReveal = latest;
         }
 
         public bool Modify(ref TextQuad quad, in TextQuadContext context)

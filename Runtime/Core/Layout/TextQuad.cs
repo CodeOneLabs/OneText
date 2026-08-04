@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// One drawn tile, after layout and atlas lookup but before it reaches a
@@ -48,6 +48,20 @@ namespace HappyText
 
         /// <summary>The style in force where this tile came from.</summary>
         public TextStyle Style;
+
+        /// <summary>
+        /// Index into the frontend's decoration table — see
+        /// <c>OneTextLabel.DecorationOf</c>.
+        ///
+        /// An index rather than the nine numbers themselves, because a label has
+        /// at most a handful of distinct decorations and every one of its
+        /// thousands of tiles would otherwise carry a copy through every
+        /// modifier and every frame. Slot 0 is always
+        /// <see cref="TextDecoration.None"/>, so a zero-initialized quad is
+        /// undecorated — a -1 sentinel would need every construction site to
+        /// remember, and one that forgot would draw an outline nobody asked for.
+        /// </summary>
+        public int Decoration;
 
         /// <summary>
         /// True if this tile lives in the RGBA colour atlas rather than the SDF

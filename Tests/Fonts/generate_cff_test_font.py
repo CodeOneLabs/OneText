@@ -107,7 +107,7 @@ def main():
         "styleName": "Regular",
         "psName": "CffShapes-Regular",
         "licenseDescription":
-            "Authored for the HappyText test suite. Same licence as HappyText (MIT).",
+            "Authored for the OneText test suite. Same licence as OneText (MIT).",
     })
     builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
     builder.setupPost()

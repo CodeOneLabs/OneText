@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// An ordered list of fonts: the first one that has a glyph for a

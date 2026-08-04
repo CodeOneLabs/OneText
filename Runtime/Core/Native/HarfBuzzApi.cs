@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace HappyText.Native
+namespace OneText.Native
 {
     /// <summary>
     /// Raw P/Invoke surface of libHarfBuzzSharp (plain HarfBuzz C API).

@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using HappyText.Native;
+using OneText.Native;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Cuts a font down to the characters a project actually draws.
@@ -15,7 +15,7 @@ namespace HappyText
     /// glyphs it will never rasterize, and those glyphs <em>are</em> the file.
     ///
     /// Almost none of this is new code. `CharsetRecorder` already collects what
-    /// a play session drew and `HappyTextCharset` stores it — that is exactly a
+    /// a play session drew and `OneTextCharset` stores it — that is exactly a
     /// subsetter's input, and it was built for prewarming. The subsetter itself
     /// is in the binary already: the HarfBuzz we bundle exports 31
     /// <c>hb_subset_*</c> symbols on every platform. So this is a P/Invoke
@@ -200,7 +200,7 @@ namespace HappyText
         /// is the same asset prewarming already uses, and the reason most of
         /// this milestone was already built.
         /// </summary>
-        public static bool TrySubset(byte[] fontBytes, HappyTextCharset charset,
+        public static bool TrySubset(byte[] fontBytes, OneTextCharset charset,
             out byte[] subsetBytes, out Report report)
         {
             if (charset == null)

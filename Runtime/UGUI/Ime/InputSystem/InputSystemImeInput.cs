@@ -1,10 +1,10 @@
-#if HAPPYTEXT_INPUT_SYSTEM
+#if ONETEXT_INPUT_SYSTEM
 using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 
-namespace HappyText.UGUI
+namespace OneText.UGUI
 {
     /// <summary>
     /// Composition through the Input System package. This lives in its own

@@ -1,4 +1,4 @@
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Decides who owns a composition once the input method lets go of it.

@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// The style in force over a stretch of text: everything markup can change

@@ -1,4 +1,4 @@
-# HappyText architecture
+# OneText architecture
 
 The pipeline follows the industry-standard text stack (the same shape used by
 browsers and Android):
@@ -27,9 +27,9 @@ string
 
 | Module | asmdef | Depends on | Contents |
 |---|---|---|---|
-| Core | `HappyText` | Burst, Collections, Mathematics | pipeline stages 1–5 up to mesh data; native bindings; font management; atlas |
-| UGUI | `HappyText.UGUI` | Core, UnityEngine.UI | `HappyTextUGUI : MaskableGraphic, ILayoutElement`; input field; menu items |
-| Editor | `HappyText.Editor` | Core, UGUI | font asset importer, inspectors, tools window |
+| Core | `OneText` | Burst, Collections, Mathematics | pipeline stages 1–5 up to mesh data; native bindings; font management; atlas |
+| UGUI | `OneText.UGUI` | Core, UnityEngine.UI | `OneTextUGUI : MaskableGraphic, ILayoutElement`; input field; menu items |
+| Editor | `OneText.Editor` | Core, UGUI | font asset importer, inspectors, tools window |
 
 **Rule: Core never references a UI framework.** Frontends consume
 `TextRenderData` (positioned quads + atlas UVs + colors) and turn it into

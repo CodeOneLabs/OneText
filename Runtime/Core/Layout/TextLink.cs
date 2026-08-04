@@ -1,5 +1,5 @@
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>A clickable range of the displayed text.</summary>
     public readonly struct TextLink

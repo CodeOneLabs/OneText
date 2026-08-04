@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// Everything a parsed rich-text string produces: the text that actually
@@ -43,6 +43,30 @@ namespace HappyText
         public readonly List<(string Name, TextEffectParameters Parameters, int Start, int End)>
             Effects = new List<(string, TextEffectParameters, int, int)>();
 
+        /// <summary>
+        /// <c>&lt;outline&gt;</c>, <c>&lt;shadow&gt;</c> and <c>&lt;glow&gt;</c>
+        /// ranges, in the order they were opened. Out of
+        /// <see cref="TextStyle"/> for the reason effects are: a decoration
+        /// changes no advance and no line break, so putting it there would
+        /// re-shape the text to say something only the fragment shader reads.
+        ///
+        /// Spans may overlap and nest; <see cref="DecorationAt"/> is what
+        /// resolves them, so an outline written around a shadow gives both.
+        /// </summary>
+        public readonly List<TextDecorationSpan> Decorations = new List<TextDecorationSpan>();
+
+        /// <summary>
+        /// <c>&lt;wait=0.5&gt;</c> pauses, as (index into <see cref="Text"/>,
+        /// seconds), in the order they were written.
+        ///
+        /// A point, not a range, which is why it is the one typewriter control
+        /// that has to be markup: everything else about a reveal — how fast,
+        /// what a step is, how long to hold after a full stop — is project
+        /// policy that belongs on the label, but "pause HERE, in this
+        /// sentence" has nowhere else it can be said.
+        /// </summary>
+        public readonly List<(int Index, float Seconds)> Waits = new List<(int, float)>();
+
         public void Clear()
         {
             Text = string.Empty;
@@ -50,7 +74,26 @@ namespace HappyText
             Links.Clear();
             Alignments.Clear();
             Effects.Clear();
+            Decorations.Clear();
+            Waits.Clear();
             HasMarkup = false;
+        }
+
+        /// <summary>
+        /// The decoration in force at <paramref name="index"/>: every span
+        /// covering it, laid over each other in the order they were opened, so
+        /// the innermost tag wins the parts it sets and the outer ones keep the
+        /// parts it does not.
+        /// </summary>
+        public TextDecoration DecorationAt(int index)
+        {
+            var decoration = TextDecoration.None;
+            for (int i = 0; i < Decorations.Count; i++)
+            {
+                if (!Decorations[i].Covers(index)) continue;
+                decoration = Decorations[i].Decoration.Over(decoration);
+            }
+            return decoration;
         }
 
         /// <summary>The style covering <paramref name="index"/>.</summary>
@@ -118,6 +161,7 @@ namespace HappyText
             public TextAlignment PreviousAlignment;
             public TextEffectParameters EffectParameters; // effect only
             public int EffectStart;
+            public int DecorationIndex;       // decoration tags only
         }
 
         public static void Parse(string source, RichTextResult result) =>
@@ -243,6 +287,8 @@ namespace HappyText
                 if (stack[i].Name == "link")
                     result.Links.Add(new TextLink(stack[i].LinkId, stack[i].LinkStart,
                         output.Length - stack[i].LinkStart));
+                else if (IsDecoration(stack[i].Name))
+                    CloseDecoration(result, stack[i].DecorationIndex, output.Length);
                 else if (BuiltInEffects.Has(stack[i].Name))
                     result.Effects.Add((stack[i].Name, stack[i].EffectParameters,
                         stack[i].EffectStart, output.Length));
@@ -410,6 +456,25 @@ namespace HappyText
                     break;
                 }
 
+                case "outline":
+                case "shadow":
+                case "glow":
+                {
+                    if (!TryParseDecoration(name, argument, out var decoration)) return false;
+                    // Recorded at OPEN, not at close, so the list stays in the
+                    // order the author wrote: DecorationAt lays later spans over
+                    // earlier ones, and closing order is the reverse of that —
+                    // resolving from it would give the outer tag the last word.
+                    stack.Add(new Open
+                    {
+                        Name = name,
+                        Previous = previous,
+                        DecorationIndex = result.Decorations.Count,
+                    });
+                    result.Decorations.Add(new TextDecorationSpan(decoration, position, int.MaxValue));
+                    return true;
+                }
+
                 case "link":
                     if (string.IsNullOrEmpty(argument)) return false;
                     stack.Add(new Open
@@ -430,6 +495,21 @@ namespace HappyText
                     // localisation table already assembled.
                     if (!Unicode.KoreanJosa.IsJosa(argument)) return false;
                     josa = argument;
+                    return true;
+                }
+
+                case "wait":
+                {
+                    // Recorded and nothing else: a pause writes no text, styles
+                    // nothing and closes nothing, so it never reaches the stack
+                    // and </wait> is not a thing. Seconds must parse and must be
+                    // finite and non-negative — <wait=soon> is a typo, and the
+                    // house rule for a typo is that it stays visible rather than
+                    // silently doing nothing.
+                    if (!float.TryParse(argument, NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out float seconds)) return false;
+                    if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) return false;
+                    result.Waits.Add((position, seconds));
                     return true;
                 }
 
@@ -503,6 +583,8 @@ namespace HappyText
                     result.Alignments.Add((position, stack[i].HadAlignment
                         ? stack[i].PreviousAlignment
                         : DefaultAlignmentMarker));
+                if (IsDecoration(stack[i].Name))
+                    CloseDecoration(result, stack[i].DecorationIndex, position);
                 if (BuiltInEffects.Has(stack[i].Name))
                     result.Effects.Add((stack[i].Name, stack[i].EffectParameters,
                         stack[i].EffectStart, position));
@@ -616,6 +698,99 @@ namespace HappyText
                 }
             }
             return new TextEffectParameters(amplitude, frequency, speed, extra, duration);
+        }
+
+        /// <summary>True for the three tags that carry a <see cref="TextDecoration"/>.</summary>
+        public static bool IsDecoration(string name) =>
+            name == "outline" || name == "shadow" || name == "glow";
+
+        /// <summary>Writes the end position into a span opened earlier.</summary>
+        private static void CloseDecoration(RichTextResult result, int index, int end)
+        {
+            if (index < 0 || index >= result.Decorations.Count) return;
+            var span = result.Decorations[index];
+            result.Decorations[index] = new TextDecorationSpan(span.Decoration, span.Start, end);
+        }
+
+        /// <summary>
+        /// Reads a decoration tag's arguments.
+        ///
+        /// Three spellings, all of which people write:
+        /// <c>&lt;shadow&gt;</c> takes the defaults, <c>&lt;shadow=red&gt;</c>
+        /// names the colour, and <c>&lt;shadow x=0.4 soft=0.6&gt;</c> names
+        /// parameters. They mix — <c>&lt;outline=black w=0.6&gt;</c> is one
+        /// unquoted argument that happens to contain both.
+        ///
+        /// A token that is neither a colour nor a parameter this tag reads
+        /// fails the whole tag, which leaves it in the text as literal
+        /// characters. That is the house rule, and it is what makes a typo
+        /// visible instead of silently drawing the default.
+        ///
+        /// Public because the inspector's decoration table reads a tag's
+        /// arguments through the same rules the runtime does — two parsers is
+        /// one bug.
+        /// </summary>
+        public static bool TryParseDecoration(string name, string argument, out TextDecoration decoration)
+        {
+            switch (name)
+            {
+                case "outline": decoration = TextDecoration.DefaultOutline; break;
+                case "shadow": decoration = TextDecoration.DefaultShadow; break;
+                case "glow": decoration = TextDecoration.DefaultGlow; break;
+                default: decoration = TextDecoration.None; return false;
+            }
+            if (string.IsNullOrEmpty(argument)) return true;
+
+            foreach (var token in argument.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int equals = token.IndexOf('=');
+                if (equals <= 0)
+                {
+                    // A bare token is the colour: <glow=cyan> is what gets
+                    // written, and no other parameter is worth a bare form.
+                    if (!TryParseColor(token, out var bare)) return false;
+                    SetDecorationColor(ref decoration, bare);
+                    continue;
+                }
+
+                string key = token.Substring(0, equals).ToLowerInvariant();
+                string value = token.Substring(equals + 1);
+                if (key == "color" || key == "colour" || key == "c")
+                {
+                    if (!TryParseColor(value, out var named)) return false;
+                    SetDecorationColor(ref decoration, named);
+                    continue;
+                }
+
+                if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                        out float number) || float.IsNaN(number) || float.IsInfinity(number))
+                    return false;
+
+                switch (name)
+                {
+                    case "outline" when key == "w" || key == "width":
+                        decoration.OutlineWidth = number; break;
+                    case "shadow" when key == "x":
+                        decoration.ShadowOffset.x = number; break;
+                    case "shadow" when key == "y":
+                        decoration.ShadowOffset.y = number; break;
+                    case "shadow" when key == "soft" || key == "softness":
+                        decoration.ShadowSoftness = number; break;
+                    case "glow" when key == "r" || key == "radius" || key == "w" || key == "width":
+                        decoration.GlowRadius = number; break;
+                    default: return false;
+                }
+            }
+
+            decoration = decoration.Clamped();
+            return true;
+        }
+
+        private static void SetDecorationColor(ref TextDecoration decoration, Color32 color)
+        {
+            if (decoration.HasOutline) decoration.OutlineColor = color;
+            else if (decoration.HasShadow) decoration.ShadowColor = color;
+            else decoration.GlowColor = color;
         }
 
         /// <summary>

@@ -3,9 +3,9 @@ using System.IO;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
-using HappyText.Unicode;
+using OneText.Unicode;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Word lists for the scripts that write no spaces, imported as assets, with
@@ -31,9 +31,9 @@ namespace HappyText.Editor
         private readonly Dictionary<string, int> _sampleSize = new Dictionary<string, int>();
         private bool _measured;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Dictionaries",
+            OneTextHub.Header("Dictionaries",
                 "Thai, Lao, Khmer and Burmese have no spaces between words, so UAX #14 defers them " +
                 "to a dictionary. The built-in Thai list is a starter; ICU's is the real thing, " +
                 "about 200 KB and permissively licensed. It stays an option, not a default — a " +
@@ -66,12 +66,12 @@ namespace HappyText.Editor
                     words == null ? "none" : $"{words.WordCount:n0} words, longest {words.LongestWord}");
             }
 
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             if (settings == null)
             {
                 EditorGUILayout.HelpBox(
                     "No settings asset, so an imported dictionary cannot be registered for builds. " +
-                    "Create one in Project Settings > HappyText.", MessageType.Warning);
+                    "Create one in Project Settings > OneText.", MessageType.Warning);
                 return;
             }
 
@@ -104,7 +104,7 @@ namespace HappyText.Editor
         /// a number from somebody else's corpus would be a number about
         /// somebody else's game.
         /// </summary>
-        private void DrawCoverage(HappyTextHub hub)
+        private void DrawCoverage(OneTextHub hub)
         {
             EditorGUILayout.LabelField("Coverage", EditorStyles.boldLabel);
             hub.DrawStringFolders();
@@ -137,7 +137,7 @@ namespace HappyText.Editor
             }
         }
 
-        private void Measure(HappyTextHub hub, Dictionary<string, float> into)
+        private void Measure(OneTextHub hub, Dictionary<string, float> into)
         {
             var scan = TextSourceScanner.Scan(hub.StringFolders);
             var samples = new Dictionary<string, StringBuilder>();
@@ -179,7 +179,7 @@ namespace HappyText.Editor
         /// what it bought — the before number is taken with the old list still
         /// installed, which is the only moment it can be taken.
         /// </summary>
-        private void Import(HappyTextHub hub)
+        private void Import(OneTextHub hub)
         {
             string path = EditorUtility.OpenFilePanel(
                 "ICU word list (thaidict.txt and friends)", "", "txt,dict,csv");
@@ -200,11 +200,11 @@ namespace HappyText.Editor
             if (hub.StringFolders.Count > 0) Measure(hub, _coverageBefore);
 
             string assetPath = EditorUtility.SaveFilePanelInProject("Save the word list",
-                $"HappyText{_script}Dictionary", "asset",
+                $"OneText{_script}Dictionary", "asset",
                 "Where should the dictionary asset go?");
             if (string.IsNullOrEmpty(assetPath)) return;
 
-            var dictionary = ScriptableObject.CreateInstance<HappyTextDictionary>();
+            var dictionary = ScriptableObject.CreateInstance<OneTextDictionary>();
             dictionary.Initialize(text, _script, path, _notice);
             AssetDatabase.CreateAsset(dictionary, assetPath);
             AssetDatabase.SaveAssets();
@@ -214,7 +214,7 @@ namespace HappyText.Editor
             if (hub.StringFolders.Count > 0) Measure(hub, _coverageAfter);
 
             Selection.activeObject = dictionary;
-            Debug.Log($"HappyText: imported {dictionary.WordCount:n0} {_script} words " +
+            Debug.Log($"OneText: imported {dictionary.WordCount:n0} {_script} words " +
                 $"({dictionary.SourceSize / 1024f:n0} KB -> {dictionary.StoredSize / 1024f:n0} KB stored).",
                 dictionary);
         }
@@ -226,14 +226,14 @@ namespace HappyText.Editor
         /// import that leaves the list unreferenced would ship a project whose
         /// editor wraps Thai correctly and whose build does not.
         /// </summary>
-        private static void Register(HappyTextDictionary dictionary)
+        private static void Register(OneTextDictionary dictionary)
         {
-            var settings = HappyTextSettings.Instance;
+            var settings = OneTextSettings.Instance;
             if (settings == null)
             {
                 EditorUtility.DisplayDialog("No settings asset",
-                    "The dictionary was imported but not registered: this project has no HappyText " +
-                    "settings asset. Create one in Project Settings > HappyText, then add the " +
+                    "The dictionary was imported but not registered: this project has no OneText " +
+                    "settings asset. Create one in Project Settings > OneText, then add the " +
                     "dictionary to its list.", "OK");
                 return;
             }
@@ -242,7 +242,7 @@ namespace HappyText.Editor
             var list = serialized.FindProperty("_dictionaries");
             for (int i = 0; i < list.arraySize; i++)
             {
-                var existing = list.GetArrayElementAtIndex(i).objectReferenceValue as HappyTextDictionary;
+                var existing = list.GetArrayElementAtIndex(i).objectReferenceValue as OneTextDictionary;
                 // One list per script: a second Thai dictionary would install
                 // over the first in whatever order the list happens to be in.
                 if (existing == null || existing.Script != dictionary.Script) continue;

@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace HappyText.Editor
+namespace OneText.Editor
 {
     /// <summary>
     /// Charsets, and the folders they are built from.
@@ -14,24 +14,24 @@ namespace HappyText.Editor
     /// </summary>
     public sealed class HubCharsetsTab
     {
-        private HappyTextCharset _selected;
+        private OneTextCharset _selected;
         private CharsetFolderScan.Report _lastReport;
         private bool _scanned;
 
-        public void Draw(HappyTextHub hub)
+        public void Draw(OneTextHub hub)
         {
-            HappyTextHub.Header("Charsets",
+            OneTextHub.Header("Charsets",
                 "Characters to rasterize before they are needed. A charset that scans folders " +
                 "follows the string tables as translators change them, instead of being correct " +
                 "on the day it was made.");
 
-            _selected = (HappyTextCharset)EditorGUILayout.ObjectField("Charset", _selected,
-                typeof(HappyTextCharset), false);
+            _selected = (OneTextCharset)EditorGUILayout.ObjectField("Charset", _selected,
+                typeof(OneTextCharset), false);
 
             if (_selected == null)
             {
                 EditorGUILayout.HelpBox(
-                    "Pick a charset, or create one with Assets > Create > HappyText > Charset.",
+                    "Pick a charset, or create one with Assets > Create > OneText > Charset.",
                     MessageType.Info);
                 DrawRecorder();
                 return;
@@ -56,7 +56,7 @@ namespace HappyText.Editor
                     _selected.BuildFontStack().Primary == null))
                 {
                     if (GUILayout.Button("Prewarm now"))
-                        Debug.Log($"HappyText {_selected.Prewarm()}", _selected);
+                        Debug.Log($"OneText {_selected.Prewarm()}", _selected);
                 }
             }
 
@@ -136,7 +136,7 @@ namespace HappyText.Editor
             EditorGUILayout.LabelField("Recorded this session",
                 CharsetRecorder.Enabled
                     ? $"{CharsetRecorder.CodepointCount:n0} character(s)"
-                    : "off — turn on 'Record Charset In Play Mode' in Project Settings > HappyText");
+                    : "off — turn on 'Record Charset In Play Mode' in Project Settings > OneText");
 
             using (new EditorGUI.DisabledScope(CharsetRecorder.CodepointCount == 0))
             {

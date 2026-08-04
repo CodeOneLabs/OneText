@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace HappyText
+namespace OneText
 {
     /// <summary>
     /// What an effect is told about the cluster it is animating.
@@ -109,6 +109,41 @@ namespace HappyText
     {
         /// <summary>Evaluated once per cluster per frame. Must not allocate.</summary>
         TextEffectOutput Evaluate(in TextEffectInput input);
+    }
+
+    /// <summary>
+    /// An effect that finishes by itself: it stops changing a cluster a fixed
+    /// time after that cluster is revealed, whether or not the tag carried a
+    /// <c>for=</c>.
+    ///
+    /// This is what separates the appearance effects from the ambient ones.
+    /// <c>&lt;wave&gt;</c> with no <c>for=</c> genuinely never ends and its
+    /// label must tick for ever; <c>&lt;fade&gt;</c> with no <c>for=</c> is over
+    /// once the last cluster has faded in, and without this declaration a
+    /// dialogue box — a long string, an appearance effect, no <c>for=</c>,
+    /// which is the common case and not an exotic one — re-emits its whole mesh
+    /// every frame for the rest of its life to write back identical vertices.
+    ///
+    /// Deliberately a separate interface rather than a member on
+    /// <see cref="ITextEffect"/>: every effect written against this package,
+    /// including a one-line <see cref="DelegateTextEffect"/>, has to keep
+    /// compiling and keep its present behaviour, and an effect that says
+    /// nothing is correctly read as one that never settles. A default interface
+    /// member would say the same thing in the source and still demand runtime
+    /// support this package does not otherwise require.
+    /// </summary>
+    public interface ISettlingTextEffect : ITextEffect
+    {
+        /// <summary>
+        /// Seconds after a cluster's reveal beyond which this effect no longer
+        /// changes that cluster. NaN or infinite means never — the same reading
+        /// as an effect that does not implement this at all.
+        ///
+        /// Measured from each cluster's own reveal stamp, never from the label
+        /// clock: a typewriter that reveals its last cluster a minute in has a
+        /// fade still to play a minute in.
+        /// </summary>
+        float SettleSeconds { get; }
     }
 
     /// <summary>
