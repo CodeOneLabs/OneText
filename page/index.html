@@ -98,6 +98,39 @@
   .wip { color: var(--amber); }
   tr:hover td { background: rgba(126,231,180,0.035); }
 
+  /* ==== hero: copy on the left, a turning specimen on the right ==== */
+  .hero { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center; }
+  @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } .specimen { order: -1; } }
+  .kicker { color: var(--green); font-size: 12px; letter-spacing: 0.22em;
+            text-transform: uppercase; margin-bottom: 16px; }
+
+  .specimen { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .stage { perspective: 900px; width: min(300px, 70vw); aspect-ratio: 1;
+           display: grid; place-items: center; }
+  /* Layered copies translated in Z: a real extrusion rather than a drop shadow,
+     so the glyph has a visible side wall as it turns edge-on. Built in script
+     because the layer count is a depth, not a design decision. */
+  .solid { position: relative; transform-style: preserve-3d;
+           animation: turn 11s linear infinite; will-change: transform; }
+  .solid span { position: absolute; inset: 0; display: grid; place-items: center;
+                font-size: 150px; line-height: 1; white-space: nowrap;
+                font-family: "Noto Sans", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  @keyframes turn { from { transform: rotateX(-12deg) rotateY(0deg); }
+                    to   { transform: rotateX(-12deg) rotateY(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .solid { animation: none; } }
+  .spec-label { font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase;
+                color: var(--ink-faint); display: flex; gap: 10px; }
+  .spec-label b { color: var(--green); }
+
+  /* ==== the in-the-box checklist ==== */
+  .checks { list-style: none; display: grid; gap: 1px; background: var(--line);
+            border: 1px solid var(--line); }
+  .checks li { background: var(--panel); padding: 13px 18px 13px 44px; position: relative;
+               font-size: 12.5px; color: var(--ink-dim); line-height: 1.65; }
+  .checks li::before { content: "\2713"; position: absolute; left: 17px; top: 12px;
+                       color: var(--green); font-size: 14px; }
+  .checks b { color: var(--ink); font-weight: 700; display: block; }
+
   /* the multiplier callout, and the tab strip over the scenarios */
   .ratio { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap;
            border: 1px solid var(--line); background: var(--panel);
@@ -140,205 +173,40 @@
   </nav>
 
   <header>
-    <h1>Correct text rendering<br>should not be a <span>paid feature</span>.</h1>
-    <p class="sub">
-      OneText is a free, open-source text engine for Unity. It is a
-      <b>drop-in uGUI component</b>: give it a font and a string, and Thai marks stack,
-      Devanagari reorders, Arabic joins, emoji sequences stay one glyph. Rich text,
-      animation and an IME-correct input field are in the same package — not sold
-      separately.
-    </p>
-    <div class="cta">
-      <a class="btn" href="#install">Install</a>
-      <a class="btn ghost" href="https://github.com/CodeOneLabs/OneText">GitHub</a>
-      <span class="meta">MIT · no pro tier · no paid modules</span>
+    <div class="hero">
+      <div>
+        <div class="kicker">OneText</div>
+        <h1>Every language,<br><span>one draw call</span>.</h1>
+        <p class="sub">
+          A free, MIT-licensed text engine for Unity uGUI. Thai marks stack, Arabic
+          joins, emoji stay one glyph &mdash; and correct text rendering should not be
+          a paid feature.
+        </p>
+        <div class="cta">
+          <a class="btn" href="#install">Install</a>
+          <a class="btn ghost" href="https://github.com/CodeOneLabs/OneText">GitHub</a>
+          <span class="meta">MIT &middot; no pro tier &middot; no paid modules</span>
+        </div>
+      </div>
+
+      <div class="specimen" aria-hidden="true">
+        <div class="stage"><div class="solid" id="solid"></div></div>
+        <div class="spec-label"><b id="specName">Arabic</b><span id="specNote">&#x639; &middot; AIN</span></div>
+      </div>
     </div>
 
     <figure>
       <img src="assets/vs-tmp.png" alt="Arabic, Hindi, Thai, Korean and an emoji ZWJ sequence rendered by TextMeshPro and by OneText, side by side">
       <figcaption>
         Rendered in Unity, headless, from the repository. The same string, the same font
-        file, the same box — only the engine differs. Each column is clipped to its own
-        box, so whatever overflows is that engine's problem.
+        file, the same box &mdash; only the engine differs. Each column is clipped to its
+        own box, so whatever overflows is that engine's problem.
         <b>Korean needs no rescue and the table says so: precomposed syllables shape
-        identically in both. Arabic, too — the difference is the three rows above and
-        below it.</b>
+        identically in both. Arabic, too &mdash; the difference is the three rows above
+        and below it.</b>
       </figcaption>
     </figure>
   </header>
-
-  <!-- ================= INSTALL ================= -->
-  <section id="install">
-    <h2>install</h2>
-    <p class="lede">A UPM package. No atlas to bake, no charset to declare up front.</p>
-
-    <div class="two">
-      <div>
-        <div class="step">1 · add the package</div>
-<pre><span class="c">// Packages/manifest.json</span>
-{
-  "dependencies": {
-    <span class="g">"com.onetext.core"</span>: <span class="s">"https://github.com/CodeOneLabs/OneText.git"</span>
-  }
-}</pre>
-      </div>
-      <div>
-        <div class="step">2 · put a label on a canvas</div>
-<pre><span class="c">// or: Add Component &gt; OneText &gt; Label</span>
-var label = go.AddComponent&lt;<span class="v">OneTextLabel</span>&gt;();
-label.SetFont(File.ReadAllBytes(path));
-label.FontSize = <span class="s">38</span>;
-label.Text = <span class="s">"สวัสดีชาวโลก"</span>;</pre>
-      </div>
-    </div>
-
-    <div class="two" style="margin-top:16px">
-      <div>
-        <div class="step">fallback fonts, in one call</div>
-<pre>label.SetFont(latin, arabic, thai, emoji);
-label.Language = <span class="s">"ja"</span>;   <span class="c">// locl: Han unification</span>
-label.CjkLatinSpacing = <span class="v">true</span>;
-label.PunctuationCompression = <span class="v">true</span>;</pre>
-      </div>
-      <div>
-        <div class="step">typewriter, without a coroutine</div>
-<pre>label.CharactersPerSecond = <span class="s">28</span>;
-label.RevealGranularity = <span class="v">Syllable</span>;
-label.SkipToEnd();      <span class="c">// the mash-to-skip button</span>
-label.RestartReveal();</pre>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= IN THE BOX ================= -->
-  <section id="box">
-    <h2>in the box</h2>
-    <p class="lede">
-      The competing asset sells text editing as a separate paid module. Here is what
-      ships in this one package, under MIT, with no tier above it.
-    </p>
-    <div class="box">
-      <div>
-        <h3>Shaping &amp; <em>bidi</em></h3>
-        <p>HarfBuzz GSUB/GPOS and the full UAX #9 algorithm. Arabic, Devanagari, Thai,
-           Khmer, Myanmar, Tibetan and the rest — contextual forms, reordering, mark
-           stacking.</p>
-        <span class="free">M1–M4 · done</span>
-      </div>
-      <div>
-        <h3>Rich text &amp; <em>emoji</em></h3>
-        <p>Markup with named styles — edit one asset and every label follows. Inline
-           sprites and colour emoji, including ZWJ sequences, flags and skin tones.</p>
-        <span class="free">M8 · done</span>
-      </div>
-      <div>
-        <h3>Text <em>animation</em></h3>
-        <p>Typewriter that steps by grapheme, orthographic cluster or syllable, with
-           per-punctuation pauses for CJK and Thai, <code>&lt;wait=&gt;</code>, skip and a
-           per-unit callback. Per-cluster effects and a custom-effect API.</p>
-        <span class="free">M9 · done</span>
-      </div>
-      <div>
-        <h3>Asian <em>typography</em></h3>
-        <p>Locale-aware fallback and <code>locl</code> for Han unification, kinsoku
-           tailorings, punctuation compression, CJK–Latin spacing, dictionary line
-           breaking for Thai/Lao/Khmer/Burmese, and a Korean josa tag.</p>
-        <span class="free">M10 · done</span>
-      </div>
-      <div>
-        <h3>An input field that <em>survives an IME</em></h3>
-        <p>Inline composition drawn at the caret with a Japanese clause highlight. No
-           syllable lost or doubled when focus moves. Input Manager, Input System and
-           the mobile soft keyboard.</p>
-        <span class="free">M12 · done</span>
-      </div>
-      <div>
-        <h3>Outline, shadow, <em>glow</em></h3>
-        <p>The other half of what people buy TMP material presets for. Parameters ride
-           per-vertex in channels that were already paid for, so a decorated label and a
-           plain one still share one material and one draw call — no preset forks the
-           batch.</p>
-        <span class="free">M14 · done</span>
-      </div>
-      <div>
-        <h3>The <em>Hub</em></h3>
-        <p>One window for fonts, charsets, dictionary import with before/after coverage,
-           atlas occupancy and budget advice, a string gallery that flags overflow per
-           locale, and Doctor — a renderability lint that exits 1 so CI can fail a merge.</p>
-        <span class="free">M11 · done</span>
-      </div>
-    </div>
-
-    <figure>
-      <img src="assets/gallery.png" alt="The Hub's string gallery: every localised string in its box, overflow framed in red">
-      <figcaption>
-        The string gallery, rendered headlessly by the package itself: every localised
-        string in the box it has to live in, overflow framed in red with the width it
-        actually needs. <b>The pass this replaces is opening every screen in every
-        language, by hand.</b>
-      </figcaption>
-    </figure>
-
-    <figure>
-      <img src="assets/decorations.png" alt="The same string drawn plain, outlined, shadowed, glowing and both at once, plus an outlined Arabic line">
-      <figcaption>
-        Every row above is one material, one canvas, one draw call. <b>The Arabic line is
-        the one that matters: the outline follows the joined contour because the cluster
-        was rasterized as a single merged field — a per-glyph outline shows a seam at
-        every join.</b>
-      </figcaption>
-    </figure>
-  </section>
-
-  <!-- ================= MIGRATE ================= -->
-  <section id="migrate">
-    <h2>migrating from textmeshpro</h2>
-    <p class="lede">
-      It is a <code>MaskableGraphic</code>, so it behaves the way a uGUI component is
-      expected to: <code>RectTransform</code>, layout groups, <code>ContentSizeFitter</code>,
-      masks and raycasting all work. Migrating a label should feel boring.
-    </p>
-    <table>
-      <tr><th>TextMeshPro</th><th>OneText</th><th>note</th></tr>
-      <tr><td><code>TextMeshProUGUI</code></td><td><code>OneTextLabel</code></td><td>same component slot</td></tr>
-      <tr><td><code>.text</code></td><td><code>.Text</code></td><td>—</td></tr>
-      <tr><td><code>.fontSize</code></td><td><code>.FontSize</code></td><td>—</td></tr>
-      <tr><td><code>.font</code> (baked asset)</td><td><code>.SetFont(bytes, …fallbacks)</code></td><td>no atlas to bake first</td></tr>
-      <tr><td><code>.enableWordWrapping</code></td><td><code>.Wrap</code></td><td><code>NoWrap</code> / <code>Wrap</code></td></tr>
-      <tr><td><code>TMP_InputField</code></td><td><code>OneTextInputField</code></td><td>composition is handled, not worked around</td></tr>
-      <tr><td>fallback font list per asset</td><td>one call, one shared atlas</td><td>fallbacks do not split the draw</td></tr>
-    </table>
-  </section>
-
-  <!-- ================= CORRECTNESS ================= -->
-  <section id="correct">
-    <h2>correctness, as a number</h2>
-    <p class="lede">
-      Unicode publishes conformance data for its algorithms. All of it runs in CI on
-      every commit, against Unicode 17.0.0.
-    </p>
-    <table>
-      <tr><th>suite</th><th>standard</th><th class="num">cases</th><th>result</th></tr>
-      <tr><td>BidiTest</td><td>UAX #9 · by class</td><td class="num">770,241</td><td class="pass">PASS</td></tr>
-      <tr><td>BidiCharacterTest</td><td>UAX #9 · by character</td><td class="num">91,707</td><td class="pass">PASS</td></tr>
-      <tr><td>LineBreakTest</td><td>UAX #14</td><td class="num">19,338</td><td class="pass">PASS</td></tr>
-      <tr><td>emoji-test</td><td>UTS #51</td><td class="num">3,781</td><td class="pass">PASS</td></tr>
-      <tr><td>WordBreakTest</td><td>UAX #29</td><td class="num">1,944</td><td class="pass">PASS</td></tr>
-      <tr><td>GraphemeBreakTest</td><td>UAX #29</td><td class="num">766</td><td class="pass">PASS</td></tr>
-      <tr><td>SentenceBreakTest</td><td>UAX #29</td><td class="num">512</td><td class="pass">PASS</td></tr>
-      <tr><td><b>every official suite</b></td><td>no exceptions</td><td class="num"><b>888,289</b></td><td class="pass">PASS</td></tr>
-    </table>
-    <p class="lede" style="margin-top:22px">
-      And once more against fonts rather than tables: every assigned, renderable
-      codepoint in Unicode 17.0.0, through shaping, outline extraction, SDF
-      rasterization and atlas placement.
-    </p>
-<pre><span class="g">[coverage]</span> shaped 159,631/159,631 codepoints, 177,400 glyphs, 0 threw; 53 s
-<span class="g">[coverage]</span> 155,496 of 159,631 have a glyph in 213 fonts (97.41 %)
-<span class="g">[coverage]</span> 155,496 outlines read, 66 blank, 0 malformed
-<span class="s">[coverage]</span> 4,135 uncovered (2.59 %) — three blocks added in Unicode 16–17,
-            for which no free font exists yet</pre>
-  </section>
 
   <!-- ================= PERFORMANCE ================= -->
   <section id="perf">
@@ -445,12 +313,142 @@ label.RestartReveal();</pre>
     </div>
   </section>
 
+  <!-- ================= INSTALL ================= -->
+  <section id="install">
+    <h2>install</h2>
+    <p class="lede">A UPM package. No atlas to bake, no charset to declare up front.</p>
+
+    <div class="two">
+      <div>
+        <div class="step">1 · add the package</div>
+<pre><span class="c">// Packages/manifest.json</span>
+{
+  "dependencies": {
+    <span class="g">"com.onetext.core"</span>: <span class="s">"https://github.com/CodeOneLabs/OneText.git"</span>
+  }
+}</pre>
+      </div>
+      <div>
+        <div class="step">2 · put a label on a canvas</div>
+<pre><span class="c">// or: Add Component &gt; OneText &gt; Label</span>
+var label = go.AddComponent&lt;<span class="v">OneTextLabel</span>&gt;();
+label.SetFont(File.ReadAllBytes(path));
+label.FontSize = <span class="s">38</span>;
+label.Text = <span class="s">"สวัสดีชาวโลก"</span>;</pre>
+      </div>
+    </div>
+
+    <div class="two" style="margin-top:16px">
+      <div>
+        <div class="step">fallback fonts, in one call</div>
+<pre>label.SetFont(latin, arabic, thai, emoji);
+label.Language = <span class="s">"ja"</span>;   <span class="c">// locl: Han unification</span>
+label.CjkLatinSpacing = <span class="v">true</span>;
+label.PunctuationCompression = <span class="v">true</span>;</pre>
+      </div>
+      <div>
+        <div class="step">typewriter, without a coroutine</div>
+<pre>label.CharactersPerSecond = <span class="s">28</span>;
+label.RevealGranularity = <span class="v">Syllable</span>;
+label.SkipToEnd();      <span class="c">// the mash-to-skip button</span>
+label.RestartReveal();</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= IN THE BOX ================= -->
+  <section id="box">
+    <h2>in the box</h2>
+    <p class="lede">
+      One package, MIT, nothing above it. The competing asset sells text editing as a
+      separate paid module.
+    </p>
+    <ul class="checks">
+      <li><b>Shaping &amp; bidi</b> HarfBuzz GSUB/GPOS and the full UAX&nbsp;#9 algorithm — Arabic, Devanagari, Thai, Khmer, Myanmar, Tibetan: contextual forms, reordering, mark stacking</li>
+      <li><b>Rich text &amp; emoji</b> Named styles you edit once and every label follows, inline sprites, colour emoji including ZWJ sequences, flags and skin tones</li>
+      <li><b>Text animation</b> Typewriter by grapheme, orthographic cluster or syllable, per-punctuation pauses for CJK and Thai, <code>&lt;wait=&gt;</code>, skip, per-unit callback, per-cluster effects and a custom-effect API</li>
+      <li><b>Asian typography</b> Kinsoku, punctuation compression, CJK–Latin spacing, Korean word wrap, dictionary line breaking for Thai, Lao, Khmer and Burmese, and a josa tag</li>
+      <li><b>Outline, shadow, glow</b> Packed into vertex channels already paid for, so a decorated label and a plain one still share one material and one draw call</li>
+      <li><b>An input field that survives an IME</b> Inline composition drawn at the caret with a Japanese clause highlight, no syllable lost or doubled on focus change — Input Manager, Input System and the mobile soft keyboard</li>
+      <li><b>The Hub</b> Fonts, charsets, dictionary import with before/after coverage, atlas occupancy and budget advice, a string gallery that flags overflow per locale, and Doctor — a renderability lint that exits 1 so CI can fail a merge</li>
+    </ul>
+
+    <figure>
+      <img src="assets/decorations.png" alt="The same string drawn plain, outlined, shadowed, glowing and both at once, plus an outlined Arabic line">
+      <figcaption>
+        Every row above is one material, one canvas, one draw call. <b>The Arabic line is
+        the one that matters: the outline follows the joined contour because the cluster
+        was rasterized as a single merged field — a per-glyph outline shows a seam at
+        every join.</b>
+      </figcaption>
+    </figure>
+
+    <figure>
+      <img src="assets/gallery.png" alt="The Hub's string gallery: every localised string in its box, overflow framed in red">
+      <figcaption>
+        The string gallery, rendered headlessly by the package itself: every localised
+        string in the box it has to live in, overflow framed in red with the width it
+        actually needs. <b>The pass this replaces is opening every screen in every
+        language, by hand.</b>
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ================= MIGRATE ================= -->
+  <section id="migrate">
+    <h2>migrating from textmeshpro</h2>
+    <p class="lede">
+      It is a <code>MaskableGraphic</code>, so it behaves the way a uGUI component is
+      expected to: <code>RectTransform</code>, layout groups, <code>ContentSizeFitter</code>,
+      masks and raycasting all work. Migrating a label should feel boring.
+    </p>
+    <table>
+      <tr><th>TextMeshPro</th><th>OneText</th><th>note</th></tr>
+      <tr><td><code>TextMeshProUGUI</code></td><td><code>OneTextLabel</code></td><td>same component slot</td></tr>
+      <tr><td><code>.text</code></td><td><code>.Text</code></td><td>—</td></tr>
+      <tr><td><code>.fontSize</code></td><td><code>.FontSize</code></td><td>—</td></tr>
+      <tr><td><code>.font</code> (baked asset)</td><td><code>.SetFont(bytes, …fallbacks)</code></td><td>no atlas to bake first</td></tr>
+      <tr><td><code>.enableWordWrapping</code></td><td><code>.Wrap</code></td><td><code>NoWrap</code> / <code>Wrap</code></td></tr>
+      <tr><td><code>TMP_InputField</code></td><td><code>OneTextInputField</code></td><td>composition is handled, not worked around</td></tr>
+      <tr><td>fallback font list per asset</td><td>one call, one shared atlas</td><td>fallbacks do not split the draw</td></tr>
+    </table>
+  </section>
+
+  <!-- ================= CORRECTNESS ================= -->
+  <section id="correct">
+    <h2>correctness, as a number</h2>
+    <p class="lede">
+      Unicode publishes conformance data for its algorithms. All of it runs in CI on
+      every commit, against Unicode 17.0.0.
+    </p>
+    <table>
+      <tr><th>suite</th><th>standard</th><th class="num">cases</th><th>result</th></tr>
+      <tr><td>BidiTest</td><td>UAX #9 · by class</td><td class="num">770,241</td><td class="pass">PASS</td></tr>
+      <tr><td>BidiCharacterTest</td><td>UAX #9 · by character</td><td class="num">91,707</td><td class="pass">PASS</td></tr>
+      <tr><td>LineBreakTest</td><td>UAX #14</td><td class="num">19,338</td><td class="pass">PASS</td></tr>
+      <tr><td>emoji-test</td><td>UTS #51</td><td class="num">3,781</td><td class="pass">PASS</td></tr>
+      <tr><td>WordBreakTest</td><td>UAX #29</td><td class="num">1,944</td><td class="pass">PASS</td></tr>
+      <tr><td>GraphemeBreakTest</td><td>UAX #29</td><td class="num">766</td><td class="pass">PASS</td></tr>
+      <tr><td>SentenceBreakTest</td><td>UAX #29</td><td class="num">512</td><td class="pass">PASS</td></tr>
+      <tr><td><b>every official suite</b></td><td>no exceptions</td><td class="num"><b>888,289</b></td><td class="pass">PASS</td></tr>
+    </table>
+    <p class="lede" style="margin-top:22px">
+      And once more against fonts rather than tables: every assigned, renderable
+      codepoint in Unicode 17.0.0, through shaping, outline extraction, SDF
+      rasterization and atlas placement.
+    </p>
+<pre><span class="g">[coverage]</span> shaped 159,631/159,631 codepoints, 177,400 glyphs, 0 threw; 53 s
+<span class="g">[coverage]</span> 155,496 of 159,631 have a glyph in 213 fonts (97.41 %)
+<span class="g">[coverage]</span> 155,496 outlines read, 66 blank, 0 malformed
+<span class="s">[coverage]</span> 4,135 uncovered (2.59 %) — three blocks added in Unicode 16–17,
+            for which no free font exists yet</pre>
+  </section>
+
   <!-- ================= STATUS ================= -->
   <section id="status">
     <h2>status</h2>
     <p class="lede">
-      Early development, in the open. M0–M12 are done; what is not built is listed
-      rather than implied.
+      Early development, in the open. What is not built is listed rather than implied.
     </p>
     <table>
       <tr><th>area</th><th>state</th></tr>
@@ -458,10 +456,10 @@ label.RestartReveal();</pre>
       <tr><td>Rich text, colour emoji, animation, Asian typography, decorations, Hub, IME input</td><td class="pass">done</td></tr>
       <tr><td>Windows · macOS · Linux · Android · iOS natives</td><td class="pass">shipped</td></tr>
       <tr><td>Verified end to end on a real device</td><td class="wip">macOS only so far</td></tr>
-      <tr><td>WebGL + browser demo</td><td class="wip">M13 · next</td></tr>
+      <tr><td>WebGL + browser demo</td><td class="wip">coming up</td></tr>
       <tr><td>Outline, shadow, glow</td><td class="pass">done</td></tr>
-      <tr><td>MSDF (sharp corners at large sizes)</td><td class="wip">M14</td></tr>
-      <tr><td>Ruby (furigana), vertical writing</td><td class="wip">M15</td></tr>
+      <tr><td>MSDF — sharp corners at large sizes</td><td class="wip">coming up</td></tr>
+      <tr><td>Ruby (furigana), vertical writing</td><td class="wip">coming up</td></tr>
       <tr><td>UI Toolkit frontend, ECS, screen readers</td><td class="wip">unbuilt</td></tr>
     </table>
     <div class="note">
@@ -480,6 +478,60 @@ label.RestartReveal();</pre>
 </div>
 
 <script>
+// The turning specimen. Extruded by stacking copies of the glyph along Z —
+// enough layers that the side wall reads as solid at this size — and the
+// character is swapped while the slab is edge-on, where nothing is visible to
+// pop. Decorative: it is aria-hidden, and with reduced motion the animation is
+// off and the first glyph simply stands there.
+(function () {
+  var solid = document.getElementById('solid');
+  if (!solid) return;
+
+  var specimens = [
+    { g: '\u0639',  name: 'Arabic',     note: '\u0639 \u00b7 AIN' },
+    { g: '\u03a9',  name: 'Greek',      note: '\u03a9 \u00b7 OMEGA' },
+    { g: '\ud55c',  name: 'Korean',     note: '\ud55c \u00b7 HAN' },
+    { g: '\u0915',  name: 'Devanagari', note: '\u0915 \u00b7 KA' },
+    { g: '\u0e01',  name: 'Thai',       note: '\u0e01 \u00b7 KO KAI' },
+    { g: '\u6c38',  name: 'Han',        note: '\u6c38 \u00b7 EI' },
+    { g: 'R',        name: 'Latin',      note: 'R' }
+  ];
+
+  var DEPTH = 16;
+  var layers = [];
+  for (var i = 0; i < DEPTH; i++) {
+    var span = document.createElement('span');
+    var t = i / (DEPTH - 1);
+    span.style.transform = 'translateZ(' + (i - DEPTH / 2) * 1.6 + 'px)';
+    // The front face is the light one; the layers behind it fall away, which is
+    // what makes the extrusion read as depth rather than as a blur.
+    span.style.color = i === DEPTH - 1
+      ? '#d6e5dd'
+      : 'rgba(126,231,180,' + (0.10 + t * 0.42).toFixed(3) + ')';
+    solid.appendChild(span);
+    layers.push(span);
+  }
+
+  var nameEl = document.getElementById('specName');
+  var noteEl = document.getElementById('specNote');
+  var index = -1;
+
+  function show(next) {
+    index = next % specimens.length;
+    var spec = specimens[index];
+    for (var i = 0; i < layers.length; i++) layers[i].textContent = spec.g;
+    if (nameEl) nameEl.textContent = spec.name;
+    if (noteEl) noteEl.textContent = spec.note;
+  }
+  show(0);
+
+  // Half a turn is 5.5s of an 11s rotation; swapping on that beat puts every
+  // change at the edge-on moment.
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    setInterval(function () { show(index + 1); }, 5500);
+  }
+})();
+
 // Progressive enhancement: with JavaScript off every panel is simply visible,
 // which is the honest failure mode for a table of results.
 (function () {
