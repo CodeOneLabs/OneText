@@ -104,23 +104,42 @@
   .kicker { color: var(--green); font-size: 12px; letter-spacing: 0.22em;
             text-transform: uppercase; margin-bottom: 16px; }
 
-  .specimen { display: flex; flex-direction: column; align-items: center; gap: 18px; }
-  .stage { perspective: 900px; width: min(300px, 70vw); aspect-ratio: 1;
+  .specimen { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .stage { perspective: 1100px; width: min(330px, 76vw); aspect-ratio: 1;
            display: grid; place-items: center; }
-  /* Layered copies translated in Z: a real extrusion rather than a drop shadow,
-     so the glyph has a visible side wall as it turns edge-on. Built in script
-     because the layer count is a depth, not a design decision. */
-  .solid { position: relative; transform-style: preserve-3d;
-           animation: turn 11s linear infinite; will-change: transform; }
-  .solid span { position: absolute; inset: 0; display: grid; place-items: center;
-                font-size: 150px; line-height: 1; white-space: nowrap;
-                font-family: "Noto Sans", "Apple SD Gothic Neo", system-ui, sans-serif; }
-  @keyframes turn { from { transform: rotateX(-12deg) rotateY(0deg); }
-                    to   { transform: rotateX(-12deg) rotateY(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .solid { animation: none; } }
-  .spec-label { font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase;
-                color: var(--ink-faint); display: flex; gap: 10px; }
-  .spec-label b { color: var(--green); }
+  .globe { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+
+  /* The glyphs, scattered over a sphere and turned as one body. Depth is read
+     from the overlap and from each glyph's own alpha rather than computed per
+     frame — the point is a drift of scripts inside a volume, not a simulation. */
+  .orbit { position: absolute; inset: 0; transform-style: preserve-3d;
+           animation: orbit 34s linear infinite; will-change: transform; }
+  .orbit span { position: absolute; left: 50%; top: 50%; margin: -0.5em 0 0 -0.5em;
+                font-size: 30px; line-height: 1; color: var(--green);
+                font-family: "Noto Sans", "Apple SD Gothic Neo", system-ui, sans-serif;
+                text-shadow: 0 0 18px rgba(126,231,180,0.35); }
+  @keyframes orbit { from { transform: rotateX(-14deg) rotateY(0deg); }
+                     to   { transform: rotateX(-14deg) rotateY(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .orbit { animation: none; } }
+
+  /* The ball itself: a lit rim, a highlight off the top left, and enough blur
+     behind it that whatever it passes over bends. */
+  .shell {
+    position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background:
+      radial-gradient(circle at 30% 24%, rgba(255,255,255,0.13), transparent 46%),
+      radial-gradient(circle at 68% 78%, rgba(126,231,180,0.10), transparent 55%),
+      radial-gradient(circle at 50% 50%, rgba(126,231,180,0.035), rgba(7,9,11,0.30) 78%);
+    -webkit-backdrop-filter: blur(2px) saturate(150%);
+    backdrop-filter: blur(2px) saturate(150%);
+    border: 1px solid rgba(126,231,180,0.20);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.16),
+      inset 0 -30px 60px -40px rgba(126,231,180,0.45),
+      0 30px 70px -40px rgba(126,231,180,0.30);
+  }
+  .spec-label { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+                color: var(--ink-faint); }
 
   /* ==== the in-the-box checklist ==== */
   .checks { list-style: none; display: grid; gap: 1px; background: var(--line);
@@ -190,8 +209,13 @@
       </div>
 
       <div class="specimen" aria-hidden="true">
-        <div class="stage"><div class="solid" id="solid"></div></div>
-        <div class="spec-label"><b id="specName">Arabic</b><span id="specNote">&#x639; &middot; AIN</span></div>
+        <div class="stage">
+          <div class="globe">
+            <div class="orbit" id="orbit"></div>
+            <div class="shell"></div>
+          </div>
+        </div>
+        <div class="spec-label">every script, one atlas, one draw call</div>
       </div>
     </div>
 
@@ -478,57 +502,43 @@ label.RestartReveal();</pre>
 </div>
 
 <script>
-// The turning specimen. Extruded by stacking copies of the glyph along Z —
-// enough layers that the side wall reads as solid at this size — and the
-// character is swapped while the slab is edge-on, where nothing is visible to
-// pop. Decorative: it is aria-hidden, and with reduced motion the animation is
-// off and the first glyph simply stands there.
+// The snow globe. Scripts are scattered over a sphere by the Fibonacci
+// spiral — the cheapest distribution that does not clump at the poles the way
+// evenly-stepped latitude and longitude does — and the whole shell is turned
+// as one body by CSS. Each glyph keeps a fixed alpha and size drawn from its
+// own position, so the ball reads as a volume with things at different depths
+// in it rather than as a ring. Decorative: the container is aria-hidden, and
+// reduced motion leaves the arrangement standing still.
 (function () {
-  var solid = document.getElementById('solid');
-  if (!solid) return;
+  var orbit = document.getElementById('orbit');
+  if (!orbit) return;
 
-  var specimens = [
-    { g: '\u0639',  name: 'Arabic',     note: '\u0639 \u00b7 AIN' },
-    { g: '\u03a9',  name: 'Greek',      note: '\u03a9 \u00b7 OMEGA' },
-    { g: '\ud55c',  name: 'Korean',     note: '\ud55c \u00b7 HAN' },
-    { g: '\u0915',  name: 'Devanagari', note: '\u0915 \u00b7 KA' },
-    { g: '\u0e01',  name: 'Thai',       note: '\u0e01 \u00b7 KO KAI' },
-    { g: '\u6c38',  name: 'Han',        note: '\u6c38 \u00b7 EI' },
-    { g: 'R',        name: 'Latin',      note: 'R' }
-  ];
+  var glyphs = ('\u0639\u0623\u062c\u03a9\u03bb\u03be\ud55c\uae00\ub2e4\u0915\u092e\u0937' +
+                '\u0e01\u0e2a\u0e19\u6c38\u9f8d\u611b\u3042\u304d\u30e6RQ&' +
+                '\u05d0\u10d0\u0562\u1200\u0d15\u0b95').split('');
 
-  var DEPTH = 16;
-  var layers = [];
-  for (var i = 0; i < DEPTH; i++) {
+  var COUNT = glyphs.length;
+  var RADIUS = 128;
+  var golden = Math.PI * (3 - Math.sqrt(5));
+
+  for (var i = 0; i < COUNT; i++) {
+    // Fibonacci sphere: y walks the axis evenly, theta advances by the golden
+    // angle, and the ring radius follows from the two.
+    var y = 1 - (i / (COUNT - 1)) * 2;
+    var ring = Math.sqrt(Math.max(0, 1 - y * y));
+    var theta = golden * i;
+
     var span = document.createElement('span');
-    var t = i / (DEPTH - 1);
-    span.style.transform = 'translateZ(' + (i - DEPTH / 2) * 1.6 + 'px)';
-    // The front face is the light one; the layers behind it fall away, which is
-    // what makes the extrusion read as depth rather than as a blur.
-    span.style.color = i === DEPTH - 1
-      ? '#d6e5dd'
-      : 'rgba(126,231,180,' + (0.10 + t * 0.42).toFixed(3) + ')';
-    solid.appendChild(span);
-    layers.push(span);
-  }
-
-  var nameEl = document.getElementById('specName');
-  var noteEl = document.getElementById('specNote');
-  var index = -1;
-
-  function show(next) {
-    index = next % specimens.length;
-    var spec = specimens[index];
-    for (var i = 0; i < layers.length; i++) layers[i].textContent = spec.g;
-    if (nameEl) nameEl.textContent = spec.name;
-    if (noteEl) noteEl.textContent = spec.note;
-  }
-  show(0);
-
-  // Half a turn is 5.5s of an 11s rotation; swapping on that beat puts every
-  // change at the edge-on moment.
-  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    setInterval(function () { show(index + 1); }, 5500);
+    span.textContent = glyphs[i];
+    span.style.transform =
+      'translate3d(' + (Math.cos(theta) * ring * RADIUS).toFixed(1) + 'px,' +
+      (y * RADIUS).toFixed(1) + 'px,' +
+      (Math.sin(theta) * ring * RADIUS).toFixed(1) + 'px)';
+    // Nearer the equator reads as nearer the viewer over a full turn, so give
+    // those the weight; the poles sit back.
+    span.style.opacity = (0.20 + ring * 0.62).toFixed(2);
+    span.style.fontSize = (20 + ring * 18).toFixed(0) + 'px';
+    orbit.appendChild(span);
   }
 })();
 
