@@ -100,6 +100,13 @@
   pre .v { color: var(--violet); }
   pre .s { color: var(--amber); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  /* min-width: 0, or the install snippets set the page's width: a grid
+     item's automatic minimum is its content's min-content, a <pre> keeps
+     its min-content even when it scrolls, and the GitHub URL in the first
+     snippet is one unbreakable 548px token. On a phone that inflated the
+     layout viewport to 572px — the whole page rendered zoomed out, and
+     every vh-based alignment split from innerHeight. */
+  .two > div { min-width: 0; }
   @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
   .step { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
           color: var(--ink-faint); margin-bottom: 8px; font-family: var(--mono); }
