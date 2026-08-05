@@ -1243,36 +1243,5 @@ function buildDrift() {
 })();
 </script>
 
-<script>
-// ?debug or #debug — a corner HUD of the live values this page's scroll
-// effects hang from, for diagnosing a phone from a screenshot. Costs
-// nothing without the marker.
-(function () {
-  if (!/[?&#]debug/.test(location.search + location.hash)) return;
-  var hud = document.createElement('div');
-  hud.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99;' +
-    'background:rgba(0,0,0,0.75);color:#7ee7b4;font:11px/1.5 monospace;' +
-    'padding:6px 9px;pointer-events:none;white-space:pre';
-  document.body.appendChild(hud);
-  var pin = document.querySelector('.statement .pin');
-  var drift = null;
-  (function tick() {
-    drift = drift || document.querySelector('canvas.drift');
-    var pr = pin.getBoundingClientRect();
-    var sr = pin.parentElement.getBoundingClientRect();
-    hud.textContent =
-      'reduce  ' + matchMedia('(prefers-reduced-motion: reduce)').matches +
-      '\ninner   ' + window.innerWidth + 'x' + window.innerHeight +
-      '\npin     ' + pin.offsetHeight + ' @ ' + Math.round(pr.top) +
-      '\nsec1    ' + Math.round(sr.top) +
-      '\nstuck   ' + (sr.top < -2 && Math.abs(pr.top) < 2 ? 'YES' : 'no') +
-      '\ndrift   ' + (drift ? getComputedStyle(drift).opacity : 'NONE') +
-      '\nglobe   ' + !!document.querySelector('#globe canvas') +
-      '\nlit     ' + document.querySelectorAll('.w.lit').length +
-              '/' + document.querySelectorAll('.w').length;
-    requestAnimationFrame(tick);
-  })();
-})();
-</script>
 </body>
 </html>
