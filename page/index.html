@@ -28,8 +28,14 @@
   /* Display and body type are the sans; the mono is demoted to what it is
      actually for — code, data, labels. A whole page of 13.5 px monospace
      reads as a README, and this page stopped being one. */
+  /* clip, not hidden: overflow-x hidden quietly turns the body into a
+     scroll container, and on iOS that is the ancestor position:sticky
+     attaches to — the body does not scroll, so nothing ever stuck and the
+     interlude sentences rode past their corridors. clip clips without
+     creating a scroller. The hidden line stays as the old-browser fallback. */
   body { background: var(--bg); color: var(--ink); font-family: var(--sans);
-         font-size: 15px; line-height: 1.65; overflow-x: hidden;
+         font-size: 15px; line-height: 1.65;
+         overflow-x: hidden; overflow-x: clip;
          -webkit-font-smoothing: antialiased; }
   pre, code, table, .tabs button { font-family: var(--mono); }
   img { max-width: 100%; display: block; }
@@ -1079,7 +1085,15 @@ function buildDrift() {
         .addScaledVector(f.axis, Math.sin(clock * f.speed + f.phase) * f.swing);
       f.holder.rotateOnAxis(f.axis, f.spin * dt);
     }
-    set.group.position.y = (progress - 0.5) * 5;
+    // The ring follows the sentence, not the viewport. The pin's centre is
+    // where the words actually are — under a retracting URL bar, or while
+    // the corridor is still entering, that is not the middle of the screen.
+    const pinRect = pins[active] ? pins[active].getBoundingClientRect() : null;
+    const follow = pinRect
+      ? ((window.innerHeight / 2 - (pinRect.top + pinRect.height / 2))
+         / window.innerHeight) * 2 * halfH
+      : 0;
+    set.group.position.y = follow + (progress - 0.5) * 3;
     set.group.rotation.y = (progress - 0.5) * 0.22;
     renderer.render(scene, camera);
   };
