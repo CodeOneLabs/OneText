@@ -55,7 +55,8 @@
   h1 span { color: var(--green); }
   .sub { color: var(--ink-dim); margin-top: 26px; max-width: 560px; font-size: 17px;
          line-height: 1.6; }
-  .sub b { color: var(--ink); font-weight: 400; }
+  /* Its own block, half a line clear of the spec sentences above it. */
+  .sub b { color: var(--ink); font-weight: 400; display: block; margin-top: 0.55em; }
 
   .cta { display: flex; gap: 10px; margin-top: 26px; flex-wrap: wrap; align-items: center; }
   .btn { display: inline-block; border: 1px solid transparent; background: var(--green);
@@ -242,8 +243,12 @@
      lit. Without JavaScript the words are never wrapped and the sentence is
      simply there, at full ink — the honest fallback again. */
   .statement { padding: 0; border-top: none; height: 220vh; }
-  .statement .pin { position: sticky; top: 0; height: 100vh; display: flex;
-                    align-items: center; justify-content: center; }
+  /* svh, not vh: under a phone's URL bar 100vh is taller than the screen,
+     which parked the sentence above centre while the glyph canvas — fixed
+     to the *visible* viewport — stayed put. Same box for both, or they
+     drift apart. The vh line is the fallback for browsers without svh. */
+  .statement .pin { position: sticky; top: 0; height: 100vh; height: 100svh;
+                    display: flex; align-items: center; justify-content: center; }
   /* Two short lines, broken by hand with a <br> — never by the layout. The
      copy is written to fit; the nowrap is there to make a regression visible
      (an overflowing line) rather than silent (an ugly third line). */
@@ -317,8 +322,9 @@
         <div class="kicker"><i>OneText</i></div>
         <h1>Every language,<br><span>one draw call</span>.</h1>
         <p class="sub">
-          Thai stacks. Arabic joins. Emoji stay whole. A text engine for Unity uGUI
-          that gets every script right, in a single draw call.
+          Thai stacks. Arabic joins. Emoji stay whole.<br>
+          A text engine for Unity uGUI that gets every script right, in a
+          single draw call.
           <b>Free and open source.<br>Because correct text shouldn't cost extra.</b>
         </p>
         <div class="cta">
