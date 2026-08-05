@@ -159,6 +159,12 @@
     .specimen { min-height: 300px; }
     #globe { width: min(420px, 82vw); transform: translate(-50%, calc(-50% - 20px)); }
   }
+  /* Held upright, the ball takes the whole first screen before a word of
+     copy appears — portrait phones and tablets skip it and lead with the
+     sentence. Turn the device and it comes back. */
+  @media (max-width: 860px) and (orientation: portrait) {
+    .specimen { display: none; }
+  }
   .spec-label { position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
                 white-space: nowrap; font-size: 11px; letter-spacing: 0.16em;
                 text-transform: uppercase; color: var(--ink-faint);
@@ -176,7 +182,10 @@
   /* The multiplier, said the way Apple says a number: enormous, centred,
      gradient ink, no box around it — the border was the README talking. */
   .ratio { text-align: center; margin: 90px 0 100px; }
-  .ratio b { display: block; font-size: clamp(110px, 16vw, 210px); line-height: 0.95;
+  /* The number never breaks: nowrap, and a floor low enough that "11–51×"
+     still holds one line on a phone. */
+  .ratio b { display: block; font-size: clamp(56px, 17vw, 210px); line-height: 0.95;
+             white-space: nowrap;
              letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
              background: linear-gradient(115deg, var(--green) 35%, var(--violet));
              -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -277,6 +286,18 @@
 
   footer { padding: 34px 0 64px; color: var(--ink-faint); font-size: 11.5px;
            letter-spacing: 0.06em; font-family: var(--mono); }
+
+  /* ==== phones ==== */
+  @media (max-width: 700px) {
+    /* A table that folds "0.446 ms" onto two lines looks broken; one that
+       scrolls sideways looks like a table. */
+    table { display: block; overflow-x: auto; white-space: nowrap;
+            -webkit-overflow-scrolling: touch; }
+    h1 { font-size: clamp(30px, 10.4vw, 40px); }
+    .statement p { font-size: clamp(18px, 5.8vw, 24px); }
+    .ratio div em { font-size: 17px; }
+    section { padding: 90px 0; }
+  }
 </style>
 </head>
 <body>
@@ -298,7 +319,7 @@
         <p class="sub">
           Thai stacks. Arabic joins. Emoji stay whole. A text engine for Unity uGUI
           that gets every script right, in a single draw call.
-          <b>Free and open source &mdash; because correct text shouldn't cost extra.</b>
+          <b>Free and open source.<br>Because correct text shouldn't cost extra.</b>
         </p>
         <div class="cta">
           <a class="btn" href="#install">Install</a>
@@ -927,6 +948,7 @@ function buildGlobe(host) {
 function buildDrift() {
   const corridors = Array.from(document.querySelectorAll(".statement"));
   if (!corridors.length) return null;
+  const pins = corridors.map(c => c.querySelector(".pin"));
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -966,7 +988,10 @@ function buildDrift() {
       floaters.push({
         holder,
         angle: (i / entries.length) * Math.PI * 2 + Math.random() * 0.6,
-        rx: 10 + Math.random() * 5, ry: 4.5 + Math.random() * 2.5,
+        // Fractions of the visible half-extents, not scene units: the ring
+        // was laid out for a desktop frame, and on a phone that put every
+        // word past the left and right edges of the canvas.
+        rx: 0.62 + Math.random() * 0.31, ry: 0.57 + Math.random() * 0.31,
         z: -4 + Math.random() * 5,
         phase: Math.random() * 6.28, speed: 0.18 + Math.random() * 0.30,
         swing: 0.5 + Math.random() * 0.8,
@@ -996,6 +1021,12 @@ function buildDrift() {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    // Words sized for a desktop frame crowd a phone's. Shrink the pieces,
+    // not the groups — a scaled group would shrink the ring's radius too,
+    // and the ring is already measured from the viewport every frame.
+    const shrink = Math.max(0.55, Math.min(1, camera.aspect / 1.6));
+    [greetings, specimens].forEach(s =>
+      s.floaters.forEach(f => f.holder.scale.setScalar(shrink)));
   }
   size();
   window.addEventListener("resize", size);
@@ -1009,7 +1040,9 @@ function buildDrift() {
       const rect = corridors[i].getBoundingClientRect();
       if (rect.top < window.innerHeight && rect.bottom > 0) {
         active = i;
-        const travel = rect.height - window.innerHeight;
+        // The pin's height, for the same reason as the word scrub: 100vh
+        // and innerHeight part ways under a phone's URL bar.
+        const travel = rect.height - (pins[i] ? pins[i].offsetHeight : window.innerHeight);
         progress = travel > 0 ? -rect.top / travel : 0.5;
         break;
       }
@@ -1031,10 +1064,12 @@ function buildDrift() {
     other.group.visible = false;
     set.group.visible = true;
 
+    const halfH = Math.tan(camera.fov * Math.PI / 360) * camera.position.z;
+    const halfW = halfH * camera.aspect;
     const turn = active * 2.1;
     for (const f of set.floaters) {
-      f.holder.position.set(Math.cos(f.angle + turn) * f.rx,
-                            Math.sin(f.angle + turn) * f.ry, f.z)
+      f.holder.position.set(Math.cos(f.angle + turn) * f.rx * halfW,
+                            Math.sin(f.angle + turn) * f.ry * halfH, f.z)
         .addScaledVector(f.axis, Math.sin(clock * f.speed + f.phase) * f.swing);
       f.holder.rotateOnAxis(f.axis, f.spin * dt);
     }
@@ -1106,7 +1141,8 @@ function buildDrift() {
   var statements = [];
   document.querySelectorAll('.statement').forEach(function (sec) {
     var p = sec.querySelector('p');
-    if (!p) return;
+    var pin = sec.querySelector('.pin');
+    if (!p || !pin) return;
     var words = [];
     (function wrap(node, green) {
       Array.prototype.slice.call(node.childNodes).forEach(function (child) {
@@ -1127,7 +1163,7 @@ function buildDrift() {
         }
       });
     })(p, false);
-    statements.push({ sec: sec, words: words });
+    statements.push({ sec: sec, pin: pin, words: words });
   });
 
   if (reduce) {
@@ -1148,7 +1184,10 @@ function buildDrift() {
       }
       statements.forEach(function (s) {
         var rect = s.sec.getBoundingClientRect();
-        var travel = rect.height - vh;
+        // Against the pin's own height, not the window's: on a phone the
+        // URL bar makes innerHeight and 100vh disagree, and the mismatch
+        // shifts when every word has finished lighting.
+        var travel = rect.height - s.pin.offsetHeight;
         var progress = travel > 0 ? -rect.top / travel : 1;
         // The first stretch of the corridor is entrance and the last is exit;
         // the words spend the middle three-fifths arriving one at a time.
