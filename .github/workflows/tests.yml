@@ -103,14 +103,22 @@ jobs:
           projectPath: CI~
           unityVersion: ${{ matrix.unityVersion }}
           testMode: editmode
-          artifactsPath: test-results
+          # The tilde matters as much as it does on CI~: game-ci resolves this
+          # path against the workspace root, which is the package root, and it
+          # also points Unity's own -logFile into it. A live log file inside
+          # the package changes on every write, so every asset refresh saw the
+          # package modified, reimported it, logged the reimport, and went
+          # round again until Unity declared an infinite import loop and gave
+          # up with the shader never imported. A ~ suffix keeps the whole
+          # directory invisible to the asset database.
+          artifactsPath: test-results~
           checkName: EditMode results (${{ matrix.unityVersion }}, ${{ matrix.os }})
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: test-results-${{ matrix.unityVersion }}-${{ matrix.os }}
-          path: test-results
+          path: test-results~
 
   playmode:
     name: PlayMode tests (${{ matrix.unityVersion }})
@@ -162,14 +170,16 @@ jobs:
           projectPath: CI~
           unityVersion: ${{ matrix.unityVersion }}
           testMode: playmode
-          artifactsPath: playmode-results
+          # Tilde-suffixed for the same reason the EditMode job's is: this
+          # directory lands inside the package and holds Unity's live log.
+          artifactsPath: playmode-results~
           checkName: PlayMode results (${{ matrix.unityVersion }})
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: playmode-results-${{ matrix.unityVersion }}
-          path: playmode-results
+          path: playmode-results~
 
   # The Windows player smoke, in two halves. There is no Windows simulator on
   # a Mac the way there is an iOS simulator or an Android emulator, so the
