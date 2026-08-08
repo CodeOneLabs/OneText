@@ -7,9 +7,11 @@ Chrome, Firefox, Android, and Adobe InDesign (HarfBuzz + FreeType). Arabic
 ligatures, Devanagari conjuncts, Thai clustering, bidirectional text: rendered
 correctly, out of the box, for free.
 
-> Status: **v0.1.0, the first public release.** Shaping, SDF rendering (MSDF
-> as the opt-in `precise` option), the Unicode algorithms, layout, the uGUI
-> components, a per-tile atlas, natives for every platform (including
+> Status: **v0.2.0.** Shaping, SDF rendering (MSDF
+> as the opt-in `precise` option, now with error correction), the Unicode
+> algorithms, layout that can size itself to its rect, the uGUI
+> components, world-space text through a MeshRenderer with no Canvas
+> anywhere, a per-tile atlas, natives for every platform (including
 > HarfBuzz on wasm for the Web, verified in WebGL2 and WebGPU players),
 > rich text with named styles, colour emoji and
 > inline sprites, tag-driven animation, font subsetting, Asian typography
@@ -23,7 +25,9 @@ correctly, out of the box, for free.
 > moves; plus vertical writing (縦書き) down right-to-left columns, and
 > system-font fallback, so a character no bundled font covers is drawn from one
 > the device has rather than as a box (Doctor warns and names the face either
-> way).
+> way); plus an Onboarding tab that scans a project's scenes, prefabs and
+> scripts for TextMesh Pro, says what will and will not survive, and does
+> the mechanical half of the move for you.
 > Next up: the playable browser demo.
 > Star/watch to follow
 > along.
@@ -82,14 +86,16 @@ substitution, you have been living with workarounds. OneText's goal is simple:
 
 Milestones M0 to M15 are **done** and shipped in v0.1.0: everything in the
 status note above, from shaping and the Unicode algorithms through the Hub,
-the IME-proof input field, decorations, MSDF, ruby and vertical writing. What
-comes next is about verification and reach, not features:
+the IME-proof input field, decorations, MSDF, ruby and vertical writing.
+v0.2.0 added world-space text, auto-size, MSDF error correction and the
+Onboarding tab for leaving TMP. What comes next is about verification and
+reach, not features:
 
 | | |
 |---|---|
 | **Now: M16** | Ship it: a public remote and CI's first green run, the playable browser demo (vs a TMP comparison), the platform and IME matrix verified on real hardware, OpenUPM listing and a TMP migration guide |
-| **Next: M17** | The honestly-deferred gaps: COLRv1, MSDF error correction, tate-chū-yoko (縦中横), vertical editing, Thai proven against real data |
-| **Later** | The open squares: UI Toolkit frontend, world-space text, ECS/DOTS, accessibility |
+| **Next: M17** | The honestly-deferred gaps: COLRv1, tate-chū-yoko (縦中横), vertical editing, Thai proven against real data |
+| **Later** | The open squares: UI Toolkit frontend, ECS/DOTS, accessibility |
 | **1.0** | A trust claim, not a feature list: every platform verified on real hardware, CI green as a standing condition, the IME matrix passed, external projects shipping on the package |
 
 See [Docs/ROADMAP.md](Docs/ROADMAP.md) for the full plan and the reasoning
