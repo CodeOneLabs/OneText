@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "deck",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "/private/tmp/claude-501/-Users-mac-Downloads-OneText/e4de9f85-661d-4c39-bf76-32484bbafb5a/scratchpad/deck"],
+      "port": 8765
+    }
+  ]
+}
